@@ -1,0 +1,260 @@
+/* UK Power Prices — front-end core.
+ * Provides: App.register(module), App.api(), routing (#/module?params),
+ * DOM + formatting helpers, chart helpers and shared UI components.
+ * A feature module is one file in assets/modules/<id>.js calling App.register.
+ */
+(function () {
+  "use strict";
+  const BOOT = JSON.parse(document.getElementById("boot").textContent);
+
+  // ------------------------------------------------------------------ DOM helpers
+  function h(tag, attrs, ...children) {
+    const el = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (v === null || v === undefined || v === false) continue;
+      if (k === "class") el.className = v;
+      else if (k === "style" && typeof v === "object") Object.assign(el.style, v);
+      else if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2), v);
+      else if (k === "html") el.innerHTML = v;
+      else el.setAttribute(k, v === true ? "" : v);
+    }
+    for (const c of children.flat(Infinity)) {
+      if (c === null || c === undefined || c === false) continue;
+      el.appendChild(c instanceof Node ? c : document.createTextNode(String(c)));
+    }
+    return el;
+  }
+  const $ = (sel, root) => (root || document).querySelector(sel);
+  const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+
+  // ------------------------------------------------------------------ formatting
+  const nf = (d) => new Intl.NumberFormat("en-GB", { maximumFractionDigits: d, minimumFractionDigits: d });
+  const fmt = {
+    num(v, d = 2) { return v === null || v === undefined || Number.isNaN(v) ? "–" : nf(d).format(v); },
+    auto(v) {
+      if (v === null || v === undefined) return "–";
+      const a = Math.abs(v);
+      return fmt.num(v, a >= 1000 ? 0 : a >= 100 ? 1 : a >= 1 ? 2 : 3);
+    },
+    big(v) {
+      if (v === null || v === undefined) return "–";
+      const a = Math.abs(v);
+      if (a >= 1e6) return fmt.num(v / 1e6, 2) + "m";
+      if (a >= 1e3) return fmt.num(v / 1e3, 1) + "k";
+      return fmt.num(v, a >= 10 ? 0 : 1);
+    },
+    mw(v) {
+      if (v === null || v === undefined || v === "") return "–";
+      v = Number(v);
+      return v >= 1000 ? fmt.num(v / 1000, 2) + " GW" : fmt.num(v, v >= 10 ? 0 : 1) + " MW";
+    },
+    pct(v, d = 1) { return v === null || v === undefined ? "–" : (v > 0 ? "+" : "") + fmt.num(v, d) + "%"; },
+    r(v) { return v === null || v === undefined ? "–" : (v > 0 ? "+" : "") + v.toFixed(2); },
+    q(v) {
+      if (v === null || v === undefined) return "–";
+      if (v < 1e-4) return "<0.0001";
+      return v < 0.01 ? v.toExponential(1) : v.toFixed(3);
+    },
+    date(s) { if (!s) return "–"; const d = new Date(s.length === 10 ? s + "T00:00:00Z" : s.replace(" ", "T") + "Z");
+      return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }); },
+    label(s) { return (s || "").replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()); },
+  };
+
+  // ------------------------------------------------------------------ API
+  async function api(route, params) {
+    const qs = new URLSearchParams({ r: route });
+    for (const [k, v] of Object.entries(params || {})) {
+      if (v !== null && v !== undefined && v !== "") qs.set(k, Array.isArray(v) ? v.join(",") : v);
+    }
+    const res = await fetch("api.php?" + qs.toString(), { credentials: "same-origin", headers: { Accept: "application/json" } });
+    if (res.status === 401) { location.reload(); throw new Error("Signed out"); }
+    let js;
+    try { js = await res.json(); } catch (e) { throw new Error(`Server returned ${res.status} without JSON`); }
+    if (!js.ok) throw new Error(js.error || "Request failed");
+    return js.data;
+  }
+
+  // ------------------------------------------------------------------ theme + charts
+  function cssVar(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+  // Ordered categorical palette (checked for separation in light and dark).
+  const PALETTE = ["#2f5bea", "#0f8b8d", "#d08a00", "#b4436c", "#6b4fbb", "#3a8d3f", "#c4561d", "#5b6b7a", "#1f9bd1", "#8a6d3b", "#d44d8c", "#2d4a5e"];
+  const TECH_COLORS = {
+    SOLAR: "#d9a400", WIND_ON: "#1f9bd1", WIND_OFF: "#2f5bea", HYDRO: "#0f8b8d", BIO: "#5d8c3a", GEO: "#a0522d",
+    MARINE: "#3d7ea6", STORAGE_BATT: "#6b4fbb", STORAGE_PHS: "#8f7bd1", STORAGE_OTHER: "#b6a7e6",
+    GAS_POWER: "#c4561d", OIL_POWER: "#7a4a2e", COAL_POWER: "#4d4d4d", NUCLEAR: "#b4436c", OTHER: "#9aa7b4",
+    LNG_EXPORT: "#c4561d", LNG_IMPORT: "#e09a6b", FIELDS: "#7a4a2e", HYDROGEN: "#4fb3a9",
+  };
+  function chartDefaults() {
+    if (!window.Chart) return;
+    Chart.defaults.font.family = cssVar("--font") || "system-ui";
+    Chart.defaults.font.size = 12;
+    Chart.defaults.color = cssVar("--muted");
+    Chart.defaults.borderColor = cssVar("--line");
+    Chart.defaults.animation = false;
+    Chart.defaults.plugins.legend.labels.boxWidth = 10;
+    Chart.defaults.plugins.legend.labels.boxHeight = 10;
+    Chart.defaults.plugins.tooltip.backgroundColor = cssVar("--ink");
+    Chart.defaults.plugins.tooltip.titleColor = cssVar("--surface");
+    Chart.defaults.plugins.tooltip.bodyColor = cssVar("--surface");
+    Chart.defaults.maintainAspectRatio = false;
+  }
+
+  const charts = new Set();
+  /** Create a chart inside container; destroyed automatically on route change. */
+  function chart(container, config) {
+    container.innerHTML = "";
+    const canvas = h("canvas", { role: "img", "aria-label": config.ariaLabel || "chart" });
+    container.appendChild(canvas);
+    const c = new Chart(canvas, config);
+    charts.add(c);
+    return c;
+  }
+  function destroyCharts() { charts.forEach((c) => c.destroy()); charts.clear(); }
+
+  /** Standard time axis options. */
+  function timeScale(unit) {
+    return { type: "time", time: { unit: unit || undefined, tooltipFormat: "d MMM yyyy" },
+             grid: { display: false }, ticks: { maxRotation: 0, autoSkipPadding: 18 } };
+  }
+  const zoomOpts = { zoom: { wheel: { enabled: true, modifierKey: "ctrl" }, drag: { enabled: true, modifierKey: "shift" },
+                             pinch: { enabled: true }, mode: "x" }, pan: { enabled: true, mode: "x" } };
+
+  // ------------------------------------------------------------------ components
+  /** Series search box. onPick(seriesRow). */
+  function seriesPicker({ placeholder, onPick, category, exclude }) {
+    const input = h("input", { type: "search", placeholder: placeholder || "Search series — e.g. gas, wind, brent", "aria-label": "Search series", autocomplete: "off" });
+    const list = h("div", { class: "picker-list", hidden: true, role: "listbox" });
+    const wrap = h("div", { class: "picker field grow" }, input, list);
+    let lastQ = null;
+    const run = debounce(async () => {
+      const q = input.value.trim();
+      if (q === lastQ) return;
+      lastQ = q;
+      try {
+        const rows = await api("explorer.search", { q, category: typeof category === "function" ? category() : category, limit: 40 });
+        list.innerHTML = "";
+        const ex = new Set((exclude && exclude()) || []);
+        rows.filter((r) => !ex.has(r.id)).forEach((r) => {
+          list.appendChild(h("button", { type: "button", role: "option", onclick: () => { onPick(r); list.hidden = true; input.value = ""; lastQ = null; } },
+            h("span", {}, r.name), h("span", { class: "code" }, r.code),
+            h("span", { class: "meta" }, r.unit, h("br"), (r.first_date || "").slice(0, 4) + "–" + (r.last_date || "").slice(0, 4))));
+        });
+        if (!rows.length) list.appendChild(h("div", { class: "empty small" }, "No series match. Try a broader word."));
+        list.hidden = false;
+      } catch (e) { list.innerHTML = ""; list.appendChild(h("div", { class: "error-box" }, e.message)); list.hidden = false; }
+    }, 220);
+    input.addEventListener("input", run);
+    input.addEventListener("focus", run);
+    document.addEventListener("click", (e) => { if (!wrap.contains(e.target)) list.hidden = true; });
+    input.addEventListener("keydown", (e) => { if (e.key === "Escape") list.hidden = true; if (e.key === "ArrowDown") { const b = list.querySelector("button"); if (b) b.focus(); } });
+    return wrap;
+  }
+
+  /** Segmented control. */
+  function seg(options, value, onChange) {
+    const el = h("div", { class: "seg", role: "group" });
+    options.forEach(([v, label]) => {
+      el.appendChild(h("button", { type: "button", "aria-pressed": String(v === value), onclick: () => {
+        el.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", "false"));
+        el.querySelector(`[data-v="${CSS.escape(String(v))}"]`).setAttribute("aria-pressed", "true");
+        onChange(v);
+      }, "data-v": v }, label));
+    });
+    return el;
+  }
+
+  function select(options, value, onChange, attrs) {
+    const s = h("select", attrs || {});
+    options.forEach(([v, label]) => s.appendChild(h("option", { value: v, selected: String(v) === String(value) }, label)));
+    s.addEventListener("change", () => onChange(s.value));
+    return s;
+  }
+
+  function rbar(r) {
+    const w = Math.min(1, Math.abs(r || 0)) * 100;
+    return h("span", { class: "rbar", "aria-hidden": "true" },
+      h("span", { class: "n", style: { width: r < 0 ? w + "%" : "0" } }),
+      h("span", { class: "p", style: { width: r > 0 ? w + "%" : "0" } }));
+  }
+  function rval(r) { return h("span", { class: "rval " + (r > 0 ? "pos" : "neg") }, fmt.r(r)); }
+
+  function drawer(content, onClose) {
+    const back = h("div", { class: "drawer-backdrop" });
+    const panel = h("div", { class: "drawer", role: "dialog", "aria-modal": "true", tabindex: "-1" });
+    const close = () => { back.remove(); panel.remove(); document.removeEventListener("keydown", esc); onClose && onClose(); };
+    const esc = (e) => { if (e.key === "Escape") close(); };
+    back.addEventListener("click", close);
+    document.addEventListener("keydown", esc);
+    panel.appendChild(content(close));
+    document.body.append(back, panel);
+    panel.focus();
+    return { close, panel };
+  }
+
+  function loading(el, text) { el.innerHTML = ""; el.appendChild(h("div", { class: "loading" }, text || "Loading…")); }
+  function errorBox(el, err) { el.innerHTML = ""; el.appendChild(h("div", { class: "error-box", role: "alert" }, err.message || String(err))); }
+  function empty(title, text) { return h("div", { class: "empty" }, h("strong", {}, title), text || ""); }
+
+  function downloadCSV(name, rows) {
+    const csv = rows.map((r) => r.map((v) => (v === null || v === undefined ? "" : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : v)).join(",")).join("\n");
+    const a = h("a", { href: URL.createObjectURL(new Blob([csv], { type: "text/csv" })), download: name });
+    document.body.appendChild(a); a.click(); a.remove();
+  }
+
+  // ------------------------------------------------------------------ routing
+  const modules = {};
+  let current = null;
+  function register(mod) { modules[mod.id] = mod; }
+  function parseHash() {
+    const raw = location.hash.replace(/^#\/?/, "");
+    const [id, qs] = raw.split("?");
+    return { id: id || "overview", params: Object.fromEntries(new URLSearchParams(qs || "")) };
+  }
+  /** Update URL params without re-rendering (keeps views linkable). */
+  function setParams(params) {
+    const { id } = parseHash();
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) if (v !== null && v !== undefined && v !== "") qs.set(k, v);
+    history.replaceState(null, "", "#/" + id + (qs.toString() ? "?" + qs : ""));
+  }
+  function go(id, params) {
+    const qs = new URLSearchParams(params || {}).toString();
+    location.hash = "#/" + id + (qs ? "?" + qs : "");
+  }
+  async function route() {
+    const { id, params } = parseHash();
+    const mod = modules[id] || modules.overview;
+    if (current && current.unmount) current.unmount();
+    destroyCharts();
+    current = mod;
+    const meta = BOOT.modules.find((m) => m.id === mod.id);
+    $("#pageTitle").textContent = (meta && meta.title) || mod.title || mod.id;
+    document.title = ((meta && meta.title) || mod.id) + " · " + BOOT.title;
+    document.querySelectorAll("#nav a").forEach((a) => { if (a.dataset.id === mod.id) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
+    const view = $("#view");
+    view.innerHTML = "";
+    $("#sidebar").classList.remove("open");
+    try { await mod.mount(view, params); } catch (e) { errorBox(view, e); console.error(e); }
+  }
+
+  const ICONS = {
+    home: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
+    chart: '<path d="M3 20h18M5 16l4-5 4 3 6-8"/>',
+    link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
+    grid: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
+    layers: '<path d="M12 3l9 5-9 5-9-5zM3 13l9 5 9-5"/>',
+    database: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
+    dot: '<circle cx="12" cy="12" r="4"/>',
+  };
+  function icon(name) {
+    return '<svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[name] || ICONS.dot) + "</svg>";
+  }
+
+  // ------------------------------------------------------------------ shared metadata
+  let metaPromise = null;
+  function meta() { if (!metaPromise) metaPromise = api("meta.info"); return metaPromise; }
+
+  window.App = { BOOT, h, $, debounce, fmt, api, chart, timeScale, zoomOpts, PALETTE, TECH_COLORS, cssVar, chartDefaults,
+                 seriesPicker, seg, select, rbar, rval, drawer, loading, errorBox, empty, downloadCSV,
+                 register, route, go, setParams, parseHash, icon, meta, modules };
+})();

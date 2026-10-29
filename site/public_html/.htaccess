@@ -1,0 +1,43 @@
+# UK Power Prices — Apache (Krystal / cPanel / LiteSpeed)
+Options -Indexes
+DirectoryIndex index.php
+
+# Pass the Authorization header to PHP (needed by the ingest endpoint)
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteCond %{HTTP:Authorization} .
+  RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+</IfModule>
+<IfModule mod_setenvif.c>
+  SetEnvIf Authorization "(.*)" HTTP_AUTHORIZATION=$1
+</IfModule>
+
+# Only these PHP entry points may be executed; paths.php is include-only.
+<FilesMatch "^paths\.php$">
+  Require all denied
+</FilesMatch>
+
+# Never serve dotfiles, backups or source maps
+<FilesMatch "(^\.|\.(bak|sql|log|ini|toml|md|map)$)">
+  Require all denied
+</FilesMatch>
+
+<IfModule mod_headers.c>
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set Referrer-Policy "same-origin"
+  Header always set Permissions-Policy "geolocation=(), camera=(), microphone=()"
+  <FilesMatch "\.(js|css|woff2?)$">
+    Header set Cache-Control "public, max-age=604800"
+  </FilesMatch>
+</IfModule>
+
+<IfModule mod_deflate.c>
+  AddOutputFilterByType DEFLATE application/json text/css application/javascript text/html
+</IfModule>
+
+# Larger request bodies for the ingest endpoint (LiteSpeed/Apache with PHP-FPM may use .user.ini instead)
+<IfModule mod_php.c>
+  php_value post_max_size 64M
+  php_value memory_limit 512M
+  php_value max_execution_time 120
+</IfModule>

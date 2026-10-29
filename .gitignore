@@ -1,0 +1,21 @@
+# secrets — never commit
+pipeline/config.toml
+site/app/private/config.php
+.env
+
+# data and build outputs
+data/
+deploy/
+site/app/build.php
+
+# python
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.venv/
+
+# editors / OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

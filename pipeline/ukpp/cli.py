@@ -1,0 +1,244 @@
+"""Command line entry point:  python -m ukpp <command> [options]
+
+Typical first run (on the PC):
+    python -m ukpp init                 # create folders, check config
+    python -m ukpp probe                # confirm every API answers
+    python -m ukpp fetch                # full price history (first run takes a few hours)
+    python -m ukpp import-files         # manual CSVs (SAP, carbon, TTF, Ofgem cap)
+    python -m ukpp load-projects        # REPD, GEM, EIA-860 files from data/inbox
+    python -m ukpp rollup               # daily capacity series
+    python -m ukpp derive               # derived series (Brent in GBP, spark spread)
+    python -m ukpp correlate            # correlation scan vs UK power
+    python -m ukpp sync                 # push to the Krystal database
+
+Scheduled daily:  python -m ukpp daily   (see run_daily.bat)
+"""
+from __future__ import annotations
+
+import argparse
+import sys
+from datetime import date, timedelta
+
+from . import registry, runlog
+from .config import PROJECT_DIR, load_config
+from .http import Http
+from .lake import Lake
+
+INBOX_README = {
+    "repd": "Renewable Energy Planning Database CSV/XLSX from\nhttps://www.gov.uk/government/publications/renewable-energy-planning-database-quarterly-extract\n",
+    "gem": "Global Energy Monitor tracker workbooks (.xlsx). Keep the tracker name in the filename\n(e.g. Global-Solar-Power-Tracker-July-2026.xlsx). Download pages: https://globalenergymonitor.org/\n",
+    "eia860": "EIA-860 annual zip (or extracted 3_1_Generator_Y*.xlsx, 3_4_Energy_Storage_Y*.xlsx, 2___Plant_Y*.xlsx)\nhttps://www.eia.gov/electricity/data/eia860/\n",
+    "reserves": "Country proved reserves CSV: country,year,oil_bn_bbl,gas_tcm[,source]. See _template.csv.\n",
+    "ons": "ONS 'System Average Price (SAP) of gas' workbook(s):\nhttps://www.ons.gov.uk/economy/economicoutputandproductivity/output/datasets/systemaveragepricesapofgas\n",
+    "manual": "Daily price CSVs described by [[manual_series]] blocks in config.toml\n(e.g. sap_history.csv, eua.csv, uka.csv, ttf.csv, ofgem_cap.csv).\n",
+}
+
+
+def _ctx(args):
+    cfg = load_config(args.config)
+    runlog.setup(cfg.reports_dir / "logs", verbose=args.verbose)
+    lake = Lake(cfg.data_dir)
+    lake.restore_registry()
+    return cfg, lake, Http(cfg.cache_dir)
+
+
+def cmd_init(args):
+    cfg = load_config(args.config)
+    for sub, text in INBOX_README.items():
+        d = cfg.inbox_dir / sub
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "README.txt").write_text(text, encoding="utf-8")
+    print(f"data lake : {cfg.data_dir}\ninbox     : {cfg.inbox_dir}\nreports   : {cfg.reports_dir}")
+    print(f"sync mode : {cfg.get('sync', 'mode')}")
+    print(f"series    : {len(registry.registered())} defined; sources: {len(registry.SOURCES)}")
+    print("OK — next: python -m ukpp probe")
+
+
+def cmd_probe(args):
+    cfg, lake, http = _ctx(args)
+    from .fetchers import elexon
+    print("Elexon Insights:")
+    for name, status, detail in elexon.probe(http, lake):
+        print(f"  [{status:5}] {name}: {detail[:160]}")
+    from .fetchers import fred
+    try:
+        raw = http.get(fred.FRED_CSV, params={"id": "DCOILBRENTEU", "cosd": (date.today() - timedelta(days=20)).isoformat()},
+                       as_json=False)
+        df = fred.parse_fred_csv(raw, "OIL.BRENT")
+        print(f"FRED: [ok   ] Brent last {df['obs_date'].max().date()} = {df['value'].iloc[-1]}")
+    except Exception as e:
+        print(f"FRED: [error] {e}")
+    try:
+        js = http.get("https://archive-api.open-meteo.com/v1/archive",
+                      params={"latitude": 51.5, "longitude": -0.1, "start_date": (date.today() - timedelta(days=30)).isoformat(),
+                              "end_date": (date.today() - timedelta(days=29)).isoformat(), "hourly": "temperature_2m"})
+        print(f"Open-Meteo: [ok   ] {len(js.get('hourly', {}).get('time', []))} hours")
+    except Exception as e:
+        print(f"Open-Meteo: [error] {e}")
+    if cfg.get("sync", "mode") == "https":
+        try:
+            from .sync import HttpsSink
+            h = cfg.get("sync", "https", default={})
+            HttpsSink(h.get("endpoint"), h.get("token"), verify=h.get("verify_tls", True)).close()
+            print("Ingest endpoint: [ok   ]")
+        except BaseException as e:
+            print(f"Ingest endpoint: [error] {e}")
+
+
+def cmd_fetch(args):
+    cfg, lake, http = _ctx(args)
+    from .fetchers import eia, elexon, fred, openmeteo
+    start = date.fromisoformat(args.since) if args.since else cfg.start_date
+    end = date.today() - timedelta(days=1)
+    pstart = max(start, cfg.uk_power_start)
+    only = set(args.only.split(",")) if args.only else None
+    jobs = [
+        ("fred", registry.SOURCE_ID["FRED"], lambda: fred.fetch(http, lake, start)),
+        ("elexon_mid", 1, lambda: elexon.fetch_mid(http, lake, pstart, end)),
+        ("elexon_fuelhh", 1, lambda: elexon.fetch_fuelhh(http, lake, max(pstart, date(2008, 11, 1)), end)),
+        ("elexon_demand_temp", 1, lambda: elexon.fetch_demand_temp(http, lake, max(pstart, date(2009, 1, 1)), end)),
+        ("elexon_system_prices", 1, lambda: elexon.fetch_system_prices(http, lake, pstart, end)),
+        ("openmeteo", registry.SOURCE_ID["OPENMETEO"], lambda: openmeteo.fetch(http, lake, cfg, start, end)),
+        ("eia", registry.SOURCE_ID["EIA"], lambda: eia.fetch_spot(http, lake, cfg.get("api_keys", "eia", default=""), start)),
+    ]
+    for name, sid, fn in jobs:
+        if only and not any(name.startswith(o) for o in only):
+            continue
+        with runlog.job(name, sid) as j:
+            j["rows"] += fn() or 0
+    lake.save_series_defs()
+
+
+def cmd_import_files(args):
+    cfg, lake, _ = _ctx(args)
+    from .fetchers import files
+    with runlog.job("import_manual", registry.SOURCE_ID["MANUAL"]) as j:
+        j["rows"] += files.import_manual(lake, cfg)
+    with runlog.job("import_ons_sap", registry.SOURCE_ID["NGT_SAP"]) as j:
+        j["rows"] += files.import_ons_sap(lake, cfg)
+    lake.save_series_defs()
+
+
+def cmd_load_projects(args):
+    cfg, lake, _ = _ctx(args)
+    from .projects import eia860, gem, repd
+    only = set(args.only.split(",")) if args.only else None
+    for name, mod, sid in (("repd", repd, registry.SOURCE_ID["REPD"]), ("gem", gem, None),
+                           ("eia860", eia860, registry.SOURCE_ID["EIA860"])):
+        if only and name not in only:
+            continue
+        with runlog.job(f"projects_{name}", sid) as j:
+            j["rows"] += mod.load(lake, cfg) or 0
+
+
+def cmd_reserves(args):
+    cfg, lake, _ = _ctx(args)
+    from .projects import reserves
+    with runlog.job("reserves", registry.SOURCE_ID["EI_SR"]) as j:
+        j["rows"] += reserves.load(lake, cfg)
+    lake.save_series_defs()
+
+
+def cmd_rollup(args):
+    cfg, lake, _ = _ctx(args)
+    from .projects import rollup
+    with runlog.job("capacity_rollup", registry.SOURCE_ID["DERIVED"]) as j:
+        j["rows"] += rollup.build(lake, cfg)
+    lake.save_series_defs()
+
+
+def cmd_derive(args):
+    cfg, lake, _ = _ctx(args)
+    from .fetchers import derived
+    with runlog.job("derived", registry.SOURCE_ID["DERIVED"]) as j:
+        j["rows"] += derived.build(lake)
+    lake.save_series_defs()
+
+
+def cmd_correlate(args):
+    cfg, lake, _ = _ctx(args)
+    from .analysis import correlate
+    with runlog.job("correlate", registry.SOURCE_ID["DERIVED"]) as j:
+        out = correlate.run(cfg, lake, target=args.target, max_features=args.max_features)
+        print(f"results: {out / 'top_correlations.csv'}")
+
+
+def cmd_sync(args):
+    cfg, lake, _ = _ctx(args)
+    from . import sync
+    with runlog.job("sync", None) as j:
+        stats = sync.run(cfg, lake, full=args.full)
+        j["rows"] += sum(v for v in stats.values() if isinstance(v, int))
+        for k, v in stats.items():
+            runlog.log.info("  %-22s %s", k, v)
+
+
+def cmd_migrate(args):
+    cfg, _, _ = _ctx(args)
+    from . import db
+    conn = db.connect(cfg.get("sync", "direct", "url"))
+    print("applied:", db.migrate(conn) or "nothing to do")
+
+
+def cmd_export_reference(args):
+    """Write db/seed/reference.sql (sources + regions) for phpMyAdmin import."""
+    from .projects.normalise import region_rows
+    def q(v):
+        if v is None:
+            return "NULL"
+        if isinstance(v, (int, float)):
+            return str(v)
+        return "'" + str(v).replace("\\", "\\\\").replace("'", "''") + "'"
+    lines = ["-- Generated by `python -m ukpp export-reference`. Safe to re-run.", "SET NAMES utf8mb4;"]
+    cols = ["id", "code", "name", "publisher", "url", "licence", "attribution", "access_kind", "notes"]
+    for s in registry.SOURCES:
+        lines.append(f"REPLACE INTO source ({','.join(cols)}) VALUES ({','.join(q(s.get(c)) for c in cols)});")
+    rcols = ["code", "name", "level", "parent_code", "iso2"]
+    for r in region_rows():
+        lines.append(f"REPLACE INTO region ({','.join(rcols)}) VALUES ({','.join(q(r.get(c)) for c in rcols)});")
+    out = PROJECT_DIR / "db" / "seed" / "reference.sql"
+    out.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"wrote {out}")
+
+
+def cmd_daily(args):
+    """Daily schedule: prices -> files -> derived -> sync. Projects/correlation weekly (Mondays)."""
+    args.only, args.since, args.full = None, None, False
+    cmd_fetch(args)
+    cmd_import_files(args)
+    cmd_derive(args)
+    if date.today().weekday() == 0 or args.weekly:
+        cmd_load_projects(args)
+        cmd_reserves(args)
+        cmd_rollup(args)
+        args.target, args.max_features = "UK.POWER.MID.BASE", None
+        cmd_correlate(args)
+    cmd_sync(args)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="ukpp", description="UK Power Prices data pipeline")
+    ap.add_argument("--config", help="path to config.toml")
+    ap.add_argument("-v", "--verbose", action="store_true")
+    sp = ap.add_subparsers(dest="cmd", required=True)
+    sp.add_parser("init").set_defaults(fn=cmd_init)
+    sp.add_parser("probe").set_defaults(fn=cmd_probe)
+    p = sp.add_parser("fetch"); p.add_argument("--only", help="comma list: fred,elexon,elexon_mid,openmeteo,eia")
+    p.add_argument("--since", help="YYYY-MM-DD"); p.set_defaults(fn=cmd_fetch)
+    sp.add_parser("import-files").set_defaults(fn=cmd_import_files)
+    p = sp.add_parser("load-projects"); p.add_argument("--only", help="repd,gem,eia860"); p.set_defaults(fn=cmd_load_projects)
+    sp.add_parser("reserves").set_defaults(fn=cmd_reserves)
+    sp.add_parser("rollup").set_defaults(fn=cmd_rollup)
+    sp.add_parser("derive").set_defaults(fn=cmd_derive)
+    p = sp.add_parser("correlate"); p.add_argument("--target", default="UK.POWER.MID.BASE")
+    p.add_argument("--max-features", type=int, default=None); p.set_defaults(fn=cmd_correlate)
+    p = sp.add_parser("sync"); p.add_argument("--full", action="store_true"); p.set_defaults(fn=cmd_sync)
+    sp.add_parser("migrate").set_defaults(fn=cmd_migrate)
+    sp.add_parser("export-reference").set_defaults(fn=cmd_export_reference)
+    p = sp.add_parser("daily"); p.add_argument("--weekly", action="store_true", help="force weekly jobs"); p.set_defaults(fn=cmd_daily)
+    args = ap.parse_args(argv)
+    args.fn(args)
+
+
+if __name__ == "__main__":
+    main()

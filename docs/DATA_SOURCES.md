@@ -1,0 +1,45 @@
+# Data sources
+
+Automatic sources are fetched by `python -m ukpp fetch`. File sources are downloaded by you into
+`data/inbox/<folder>/` (no free API, or the provider requires a form) and loaded by the commands shown.
+
+## Automatic (API)
+
+| Source | Series | History | Licence |
+|---|---|---|---|
+| Elexon Insights (BMRS) | GB market index price & volume (half-hourly) → baseload, peak, off-peak, max, min, volatility, negative half-hours; imbalance SSP/SBP; generation by fuel; demand; temperature | Mar 2001 → (generation ~2008 →) | BMRS Data Licence — attribution required |
+| FRED | Brent, WTI, Henry Hub (EIA); GBP/USD, EUR/USD (Fed); European gas, Japan LNG, Australian coal (IMF, monthly) | 1986/1997 → | Public domain |
+| Open-Meteo ERA5 | GB population-weighted temperature, heating degree days, offshore wind speed at 100 m and a wind power index, solar irradiance | 1995 → (lags ~5 days) | CC BY 4.0 |
+| EIA API v2 (optional key) | Refined product spots (ULSD, gasoline, jet) | 1986 → | Public domain |
+
+Run `python -m ukpp probe` to confirm each endpoint. A few Elexon datasets are tried in several documented
+forms; the first that answers is remembered.
+
+## Files you download
+
+| Folder | What | Where | Load with |
+|---|---|---|---|
+| `inbox/repd/` | UK Renewable Energy Planning Database (CSV or XLSX, quarterly). Planning submitted / granted / refused / appeal, construction, operational dates; CfD/RO/FiT; turbine data | gov.uk → "Renewable Energy Planning Database quarterly extract" | `load-projects` |
+| `inbox/gem/` | Global Energy Monitor trackers (XLSX). Keep the tracker name in the filename. Recommended: Solar, Wind, Hydropower, Bioenergy, Geothermal, Nuclear, Coal Plant, Oil and Gas Plant, Oil and Gas Extraction, Gas Infrastructure (LNG terminals, pipelines). Optionally Integrated Power Tracker | globalenergymonitor.org → each tracker → *Download Data* (short form) | `load-projects` |
+| `inbox/eia860/` | US EIA-860 annual zip (generators, storage, plants) | eia.gov/electricity/data/eia860 | `load-projects` |
+| `inbox/ons/` | ONS "System Average Price (SAP) of gas" workbook | ons.gov.uk dataset page | `import-files` |
+| `inbox/manual/` | Any daily series as CSV, described in `config.toml` `[[manual_series]]` — e.g. full SAP history (National Gas Data Portal → Customisable downloads), UK ETS / EU ETS prices (e.g. Ember carbon price viewer, ICE settlement CSVs if licensed), TTF, Ofgem price cap history | — | `import-files` |
+| `inbox/reserves/` | Country proved reserves: `country,year,oil_bn_bbl,gas_tcm,source` (see `_template.csv`). Energy Institute Statistical Review (country data to 2020), OPEC ASB, EIA International | — | `reserves` |
+
+### Source precedence (avoiding double counting)
+
+Several sources describe the same assets. Capacity rollups use one source per (country, technology group):
+paid feed > REPD (GB) / EIA-860 (US) > individual GEM tracker > GEM Integrated Power Tracker. The Projects
+page shows every record; the Capacity page applies precedence.
+
+### Adding a paid feed later
+
+Source id 91 (`PAID_1`) is reserved and already ranked first in precedence. Write a loader in
+`pipeline/ukpp/projects/` that maps the vendor export through `normalise.Collector` (see `repd.py` as the
+template), register it in `cli.py`, and set `SOURCE_PRIORITY` if needed. Vendor terms usually forbid
+redistribution — keep the site private.
+
+## Attribution
+
+The **Data sources** page lists the attribution text for each source. Include it with any chart or table you
+publish. GEM data is CC BY 4.0: "*Tracker name*, Global Energy Monitor, *release*".

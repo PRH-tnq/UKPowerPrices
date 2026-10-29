@@ -1,0 +1,96 @@
+# UK Power Prices — pipeline configuration
+# Copy to config.toml (git-ignored) and fill in. Never commit config.toml.
+
+[paths]
+# Local data lake (parquet). Relative paths are resolved from the pipeline folder.
+data_dir  = "../data/lake"
+# Drop manually downloaded files here (GEM trackers, REPD, EIA-860, price CSVs).
+inbox_dir = "../data/inbox"
+cache_dir = "../data/cache"
+reports_dir = "../data/reports"
+
+[history]
+start_date = "1995-01-01"     # 30+ years where sources allow
+uk_power_start = "2001-03-27" # NETA go-live: first GB market-index data
+
+[api_keys]
+eia = ""                      # optional; free key at https://www.eia.gov/opendata/
+
+[sync]
+# How the local pipeline pushes to the Krystal MySQL database:
+#   "direct" — SQLAlchemy to MySQL (cPanel > Remote MySQL must allow your IP)
+#   "https"  — POST batches to the site's ingest endpoint (works on a dynamic IP)
+mode = "https"
+sync_half_hourly = false      # HH tables are large; keep local unless quota allows
+
+[sync.direct]
+url = "mysql+pymysql://USER:PASSWORD@HOST:3306/DBNAME?charset=utf8mb4"
+
+[sync.https]
+endpoint = "https://power.example.uk/api.php?r=ingest"
+token = ""                    # must equal ingest_token in the site's private/config.php
+batch_rows = 2000
+verify_tls = true
+
+[projects]
+# Countries that get their own daily capacity series (as well as global,
+# continent and subregion totals). ISO3 codes.
+focus_countries = ["GBR","USA","CHN","DEU","FRA","NLD","NOR","DNK","ESP","ITA","IRL","BEL","IND","JPN","AUS","BRA","SAU","ARE","QAT","RUS"]
+# Projects with no dates but operating status are assumed online before this date.
+baseline_date = "1995-01-01"
+
+[weather]
+# Points used for GB weather features (lat, lon, weight). Population-weighted
+# temperature, offshore-wind-cluster wind speed, solar irradiance.
+temperature_points = [[51.51,-0.13,0.40],[52.48,-1.90,0.20],[53.48,-2.24,0.20],[55.86,-4.25,0.10],[53.80,-1.55,0.10]]
+wind_points        = [[54.0,1.5,0.35],[53.4,2.0,0.25],[57.0,-1.0,0.15],[54.0,-3.6,0.15],[51.7,1.6,0.10]]
+solar_points       = [[51.0,-1.5,0.5],[52.5,0.5,0.3],[52.0,-2.5,0.2]]
+
+# Manually supplied daily series (CSV/XLSX in the inbox). Each entry maps a file
+# pattern to a series. Add as many as you like; re-run `ukpp import-files`.
+[[manual_series]]
+code = "UK.GAS.SAP"
+file_glob = "manual/sap*.csv"
+date_col = "Date"
+value_col = "SAP"
+date_format = "%d/%m/%Y"
+unit = "p/therm"
+name = "GB gas System Average Price (OCM)"
+category = "gas_price"
+
+[[manual_series]]
+code = "EU.CARBON.EUA"
+file_glob = "manual/eua*.csv"
+date_col = "Date"
+value_col = "Price"
+unit = "EUR/tCO2"
+name = "EU ETS allowance price"
+category = "carbon"
+
+[[manual_series]]
+code = "UK.CARBON.UKA"
+file_glob = "manual/uka*.csv"
+date_col = "Date"
+value_col = "Price"
+unit = "GBP/tCO2"
+name = "UK ETS allowance price"
+category = "carbon"
+
+[[manual_series]]
+code = "EU.GAS.TTF"
+file_glob = "manual/ttf*.csv"
+date_col = "Date"
+value_col = "Price"
+unit = "EUR/MWh"
+name = "Dutch TTF gas front-month"
+category = "gas_price"
+
+[[manual_series]]
+code = "UK.RETAIL.CAP.ELEC_UNIT"
+file_glob = "manual/ofgem_cap*.csv"
+date_col = "effective_from"
+value_col = "elec_unit_p_kwh"
+unit = "p/kWh"
+name = "Ofgem price cap — electricity unit rate (direct debit, GB avg)"
+category = "retail_price"
+fill_method = "ffill"

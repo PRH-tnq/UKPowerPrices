@@ -1,0 +1,158 @@
+"""End-to-end test: synthetic world -> lake -> projects -> rollup -> correlate -> sync.
+
+    python tests/run_e2e.py <workdir> [--sync direct|https|none] [--db-url URL] [--endpoint URL --token T]
+
+Asserts that the correlation engine recovers the planted drivers (gas, wind,
+heating degree days) and does NOT flag the random-walk decoy in diff/anom space.
+"""
+from __future__ import annotations
+
+import argparse
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+sys.path.insert(0, str(HERE))
+
+import pandas as pd  # noqa: E402
+
+import synthetic  # noqa: E402
+from ukpp import cli  # noqa: E402
+
+CONFIG = """
+[paths]
+data_dir = "{w}/lake"
+inbox_dir = "{w}/inbox"
+cache_dir = "{w}/cache"
+reports_dir = "{w}/reports"
+[history]
+start_date = "1995-01-01"
+uk_power_start = "2001-03-27"
+[api_keys]
+eia = ""
+[sync]
+mode = "{mode}"
+sync_half_hourly = {hh}
+[sync.direct]
+url = "{db_url}"
+[sync.https]
+endpoint = "{endpoint}"
+token = "{token}"
+batch_rows = 3000
+verify_tls = false
+[projects]
+focus_countries = ["GBR","USA","CHN","DEU","NOR"]
+baseline_date = "1995-01-01"
+[weather]
+temperature_points = [[51.51,-0.13,0.6],[53.48,-2.24,0.4]]
+wind_points = [[54.0,1.5,0.6],[57.0,-1.0,0.4]]
+solar_points = [[51.0,-1.5,1.0]]
+[[manual_series]]
+code = "UK.GAS.SAP"
+file_glob = "manual/sap*.csv"
+date_col = "Date"
+value_col = "SAP"
+date_format = "%d/%m/%Y"
+unit = "p/therm"
+name = "GB gas System Average Price (OCM)"
+category = "gas_price"
+[[manual_series]]
+code = "DECOY.RW"
+file_glob = "manual/decoy*.csv"
+date_col = "Date"
+value_col = "Price"
+unit = "index"
+name = "Decoy random walk (test only)"
+category = "test"
+[[manual_series]]
+code = "EU.CARBON.EUA"
+file_glob = "manual/eua*.csv"
+date_col = "Date"
+value_col = "Price"
+unit = "EUR/tCO2"
+name = "EU ETS allowance price"
+category = "carbon"
+[[manual_series]]
+code = "UK.RETAIL.CAP.ELEC_UNIT"
+file_glob = "manual/ofgem_cap*.csv"
+date_col = "effective_from"
+value_col = "elec_unit_p_kwh"
+unit = "p/kWh"
+name = "Ofgem price cap - electricity unit rate"
+category = "retail_price"
+fill_method = "ffill"
+"""
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("workdir")
+    ap.add_argument("--sync", default="none")
+    ap.add_argument("--db-url", default="")
+    ap.add_argument("--endpoint", default="")
+    ap.add_argument("--token", default="")
+    ap.add_argument("--hh", action="store_true")
+    ap.add_argument("--skip-build", action="store_true", help="reuse an existing lake; only sync")
+    a = ap.parse_args()
+    w = Path(a.workdir).resolve()
+    w.mkdir(parents=True, exist_ok=True)
+    cfgp = w / "config.toml"
+    cfgp.write_text(CONFIG.format(w=w.as_posix(), mode=a.sync if a.sync != "none" else "https", db_url=a.db_url,
+                                  endpoint=a.endpoint, token=a.token, hh="true" if a.hh else "false"), encoding="utf-8")
+    cli.Http = lambda *_a, **_k: synthetic.SynthHttp()
+    base = ["--config", str(cfgp)]
+    t0 = time.time()
+    if not a.skip_build:
+        synthetic.write_inbox(w / "inbox")
+        for cmd in (["init"], ["fetch"], ["import-files"], ["load-projects"], ["reserves"], ["rollup"], ["derive"],
+                    ["export-reference"]):
+            t = time.time()
+            cli.main(base + cmd)
+            print(f"== {' '.join(cmd)} done in {time.time() - t:.1f}s")
+        t = time.time()
+        cli.main(base + ["correlate"])
+        print(f"== correlate done in {time.time() - t:.1f}s")
+        check(w)
+    if a.sync != "none":
+        t = time.time()
+        cli.main(base + ["sync"] + (["--full"] if a.skip_build else []))
+        print(f"== sync ({a.sync}) done in {time.time() - t:.1f}s")
+    print(f"TOTAL {time.time() - t0:.1f}s")
+
+
+def check(w: Path):
+    runs = sorted((w / "reports" / "analysis").glob("*/correlation_result.parquet"), key=lambda p: p.stat().st_mtime)
+    res = pd.read_parquet(runs[-1])
+    from ukpp.ids import series_id
+    sid = {series_id(c): c for c in ["UK.GAS.SAP", "UK.WX.WINDPOWER", "UK.WX.HDD", "DECOY.RW", "UK.GEN.SHARE.WIND",
+                                      "UK.WX.TEMP", "OIL.BRENT"]}
+    full = res[res["window_code"] == "full"].copy()
+    full["code"] = full["feature_series_id"].map(sid)
+
+    def best(code, tf):
+        d = full[(full["code"] == code) & (full["transform"] == tf)]
+        return d.loc[d["pearson_r"].abs().idxmax()] if len(d) else None
+
+    print("\n--- validation (full window) ---")
+    for code in ("UK.GAS.SAP", "UK.WX.WINDPOWER", "UK.WX.HDD", "OIL.BRENT", "DECOY.RW"):
+        for tf in ("level", "diff", "anom"):
+            b = best(code, tf)
+            if b is not None:
+                print(f"{code:18} {tf:5} best lag {int(b.lag_days):4d}  r={b.pearson_r:+.3f}  q={b.q_value:.2e}")
+    gas = best("UK.GAS.SAP", "diff")
+    wind = best("UK.WX.WINDPOWER", "anom")
+    decoy_diff = full[(full["code"] == "DECOY.RW") & (full["transform"].isin(["diff", "anom"]))]
+    assert gas is not None and gas.q_value < 0.01 and gas.pearson_r > 0, "gas should be a significant positive driver"
+    assert int(gas.lag_days) in (0, 1), f"gas effect is planted at lag 1 (diff peaks at 1, got {gas.lag_days})"
+    assert wind is not None and wind.pearson_r < -0.2 and wind.q_value < 0.01, "wind should be strongly negative"
+    sig_decoy = decoy_diff[decoy_diff["q_value"] < 0.05]
+    print(f"decoy significant tests in diff/anom: {len(sig_decoy)} of {len(decoy_diff)} "
+          f"(max |r| {decoy_diff['pearson_r'].abs().max():.3f})")
+    assert len(sig_decoy) <= max(1, int(0.05 * len(decoy_diff))), "decoy should not be significant after FDR"
+    print("VALIDATION PASSED")
+
+
+if __name__ == "__main__":
+    main()

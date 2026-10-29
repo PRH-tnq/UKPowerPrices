@@ -1,0 +1,55 @@
+# Build log
+
+## Stage 1 — foundation + projects (29 Oct 2026)
+
+### Decisions
+
+| Decision | Why |
+|---|---|
+| Python on the PC for ingestion/analysis; PHP + MySQL on Krystal for serving | Shared hosting limits CPU and request time; 25 years of half-hourly data and correlation scans need a real machine |
+| HTTPS ingest as the default sync | Works from a dynamic home IP; Remote MySQL kept as an option |
+| Parquet lake on the PC | No local database server needed; fast columnar reads for analysis |
+| Deterministic sha1 ids for series/projects | PC and server never need id mapping; rebuilds are reproducible |
+| Step series stored as change-points | Daily capacity for thousands of region×tech combinations without hundreds of millions of rows |
+| Source precedence per (country, tech group) | Prevents double counting where REPD/EIA-860/GEM overlap |
+| Free data now, paid-feed-ready schema | Your choice; source id 91 reserved and ranked first |
+| Vendored Chart.js (+ date adapter, zoom) | Strict CSP, no CDN dependency |
+
+### Verified in the build environment
+
+- Migrations apply cleanly via the mariadb CLI, the PHP runner (`cli/migrate.php`) and the Python runner; re-running is a no-op.
+- Full synthetic end-to-end run: fetch (mocked APIs in their real response shapes), file import, REPD/GEM/reserves
+  loads, rollups, derived series, correlation scan, HTTPS sync of 428k rows in ~10 s through the PHP ingest endpoint.
+- Incremental sync sends only changed rows; rebuilt step series delete stale points first; job logs reach `ingest_log`.
+- Every API endpoint exercised with a signed-in session. The front end was run in jsdom against the live server
+  across all 11 routes and the drawers: zero JavaScript errors and zero PHP warnings.
+- Correlation engine validation (see ARCHITECTURE.md) passes.
+
+### Not yet verified (needs your PC / live services)
+
+- Live API calls. The build sandbox has no route to Elexon, FRED or Open-Meteo. Request/response handling was
+  built from their documentation and checked against a captured Elexon MID response. Run `python -m ukpp probe` first.
+- Real GEM / REPD / EIA-860 files. The loaders match columns by synonyms and keep unknown columns. Check the log
+  lines after `load-projects` for "cannot identify" or missing-column warnings.
+- Visual rendering in a real browser (jsdom has no layout engine).
+
+### Bugs found and fixed during the build
+
+| Bug | Fix | Lesson |
+|---|---|---|
+| Inline SQL comment containing `;` broke statement splitting (mariadb CLI tolerated it) | Comment fixed; Python and PHP splitters strip trailing `-- ` comments | Test migrations through the same runner production uses |
+| `anom` transform removed trend but not seasonality → wrong-sign HDD relationship | Centred trend + smoothed day-of-year profile removed | Seasonal series need deseasonalising before correlating |
+| One-lag (AR(1)) effective-n understated persistence; BH too lenient with 13 dependent leads per feature → decoy random walk flagged significant | Pyper–Peterman multi-lag n_eff; Benjamini–Yekutieli | Always include a planted decoy in statistical tests |
+| statsmodels 0.15 removed `verbose` from `grangercausalitytests`; error was swallowed per feature → no Granger output | Version-tolerant call | Don't let broad `except` hide systematic failures; count them |
+| Reserves stream relabelled to `FIELDS` was treated as power capacity | `FIELDS` added to field groups | |
+| Subregion codes mismatched between series (`_`) and region table (`:`) | region_code keeps `:`; series codes use `_` | |
+| pandas-2.2-only `groupby.apply(include_groups=…)` | Vectorised aggregation | Target older Anaconda installs too |
+| Windows console cp1252 crashes on non-ASCII log text (OilForecast lesson) | ASCII log markers; streams set to `errors="replace"`; `PYTHONIOENCODING` in the bat file | |
+
+### Next stages (proposed)
+
+1. **Go live:** probe, first full fetch, file downloads, deploy, `sync --full`. Review real correlations together.
+2. **Forecasting module** (see ARCHITECTURE.md, Stage 2).
+3. **Forward curves and interconnector prices** (N2EX/EPEX day-ahead, continental power) if a licensed source is chosen.
+4. **First-mention mining** from news archives (could reuse the OilForecast RSS + Claude categorisation pipeline).
+5. **Cross-source project linking** (`project_link`) by name + location similarity.

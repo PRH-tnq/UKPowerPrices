@@ -1,0 +1,82 @@
+/* Overview: latest prices, the last two years of GB power against its main drivers, and top predictors. */
+App.register({
+  id: "overview",
+  async mount(view) {
+    const { h, fmt, api } = App;
+    const kpiRow = h("div", { class: "kpis" }, h("div", { class: "loading" }, "Loading latest prices…"));
+    const mainChart = h("div", { class: "chart-box tall" });
+    const drivers = h("div", {});
+    const counts = h("div", { class: "note" });
+    view.append(
+      kpiRow,
+      h("div", { class: "grid cols-main-side" },
+        h("div", { class: "panel" },
+          h("div", { class: "panel-head" }, h("h2", {}, "GB power and its drivers, last two years"),
+            h("span", { class: "muted" }, "Weekly averages. Ctrl+scroll to zoom, drag to pan.")),
+          mainChart),
+        h("div", { class: "panel" },
+          h("div", { class: "panel-head" }, h("h2", {}, "Strongest leading indicators"),
+            h("span", { class: "spacer" }), h("a", { href: "#/drivers", class: "btn small" }, "All drivers")),
+          drivers, counts)));
+
+    const [kpis, meta] = await Promise.all([api("overview.kpis"), App.meta()]);
+    kpiRow.innerHTML = "";
+    if (!kpis.length) {
+      kpiRow.appendChild(App.empty("No prices loaded yet", "Run the pipeline (python -m ukpp fetch, then sync) to fill the database."));
+    }
+    kpis.forEach((k) => {
+      const delta = k.chg30_pct;
+      const spark = h("div", { "aria-hidden": "true", style: { height: "34px", marginTop: "6px" } });
+      const tile = h("div", { class: "panel kpi", tabindex: "0", role: "link",
+        title: "Open in Explorer", onclick: () => App.go("explorer", { ids: k.id }),
+        onkeydown: (e) => { if (e.key === "Enter") App.go("explorer", { ids: k.id }); } },
+        h("div", { class: "name" }, k.name),
+        h("div", { class: "value" }, fmt.auto(k.last), h("small", {}, k.unit)),
+        h("div", { class: "delta muted" },
+          h("span", { class: delta > 0 ? "up" : "down" }, fmt.pct(delta)), " 30-day avg vs prior 30 · ", fmt.date(k.last_date)),
+        spark);
+      kpiRow.appendChild(tile);
+      App.chart(spark, { type: "line", data: { datasets: [{ data: k.spark.map(([d, v]) => ({ x: d, y: v })),
+        borderColor: App.cssVar("--accent"), borderWidth: 1.4, pointRadius: 0, tension: 0.2 }] },
+        options: { responsive: true, plugins: { legend: { display: false }, tooltip: { enabled: false } },
+                   scales: { x: { type: "time", display: false }, y: { display: false } } } });
+    });
+    counts.textContent = `${fmt.big(meta.counts.series)} series · ${fmt.big(meta.counts.observations)} daily observations · ${fmt.big(meta.counts.projects)} projects`;
+
+    // main chart: power, gas (GBP/MWh) and wind index, weekly, last 2 years
+    const want = ["UK.POWER.MID.BASE", "UK.GAS.SAP.GBPMWH", "UK.WX.WINDPOWER"];
+    const found = await Promise.all(want.map((c) => api("explorer.search", { q: c, limit: 5 }).then((r) => r.find((x) => x.code === c))));
+    const ids = found.filter(Boolean).map((r) => r.id);
+    if (ids.length) {
+      const from = new Date(Date.now() - 730 * 864e5).toISOString().slice(0, 10);
+      const data = await api("explorer.data", { ids, from, freq: "W" });
+      const ds = data.series.map((s, i) => ({
+        label: s.name, data: s.points.map(([d, v]) => ({ x: d, y: v })), yAxisID: s.code === "UK.WX.WINDPOWER" ? "y2" : "y",
+        borderColor: [App.cssVar("--accent"), "#c4561d", "#0f8b8d"][i], borderWidth: s.code === "UK.POWER.MID.BASE" ? 2.2 : 1.4,
+        pointRadius: 0, tension: 0.15, borderDash: s.code === "UK.WX.WINDPOWER" ? [4, 3] : undefined }));
+      App.chart(mainChart, { type: "line", data: { datasets: ds }, ariaLabel: "GB power price, gas and wind",
+        options: { interaction: { mode: "index", intersect: false },
+          scales: { x: App.timeScale("month"), y: { title: { display: true, text: "GBP/MWh" } },
+                    y2: { position: "right", grid: { display: false }, title: { display: true, text: "Wind index" }, min: 0 } },
+          plugins: { zoom: App.zoomOpts } } });
+    } else {
+      mainChart.appendChild(App.empty("Waiting for data", "GB power, gas and weather series appear here after the first sync."));
+    }
+
+    // drivers
+    const d = await api("overview.drivers");
+    if (!d.run) {
+      drivers.appendChild(App.empty("No correlation run yet", "Run python -m ukpp correlate, then sync."));
+      return;
+    }
+    const tbl = h("table", { class: "data" }, h("thead", {}, h("tr", {}, h("th", {}, "Series"), h("th", { class: "num" }, "Lead"), h("th", {}, "r"))));
+    const tb = h("tbody");
+    d.rows.forEach((r) => tb.appendChild(h("tr", { class: "clickable", onclick: () => App.go("drivers", { feature: r.feature_series_id }) },
+      h("td", { class: "ellipsis", title: r.name }, r.name, h("div", { class: "tiny muted" }, fmt.label(r.transform))),
+      h("td", { class: "num nowrap" }, r.lag_days + " d"),
+      h("td", { class: "nowrap" }, App.rval(r.pearson_r), " ", App.rbar(r.pearson_r)))));
+    tbl.appendChild(tb);
+    drivers.appendChild(h("div", { class: "table-wrap" }, tbl));
+    drivers.appendChild(h("p", { class: "note" }, "Day-on-day changes and seasonal anomalies only, measured before the price moves; significant after false-discovery control. Run of ", fmt.date(d.run.started_at), "."));
+  },
+});

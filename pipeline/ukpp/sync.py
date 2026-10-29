@@ -1,0 +1,263 @@
+"""Push the local lake to the hosted MySQL database.
+
+Two interchangeable sinks:
+  DirectSink — PyMySQL straight to the server (cPanel Remote MySQL, fixed IP)
+  HttpsSink  — gzip JSON batches to the site's ingest endpoint (any IP)
+
+Only what changed since the last successful sync is sent (lake state
+'touched'); `--full` resends everything.
+"""
+from __future__ import annotations
+
+import gzip
+import json
+import math
+from datetime import date, datetime
+
+import numpy as np
+import pandas as pd
+
+from . import db, registry
+from .ids import series_id
+from .projects.normalise import PROJECT_COLS, region_rows
+from .runlog import log
+
+
+def _jsonable(v):
+    if v is None:
+        return None
+    if isinstance(v, (float, np.floating)):
+        f = float(v)
+        return None if math.isnan(f) or math.isinf(f) else f
+    if isinstance(v, (np.integer,)):
+        return int(v)
+    if isinstance(v, (pd.Timestamp, datetime)):
+        return None if pd.isna(v) else v.strftime("%Y-%m-%d %H:%M:%S")
+    if isinstance(v, date):
+        return v.isoformat()
+    if v is pd.NaT:
+        return None
+    return v
+
+
+class DirectSink:
+    def __init__(self, url: str):
+        self.conn = db.connect(url)
+        ran = db.migrate(self.conn)
+        if ran:
+            log.info("remote migrations applied: %s", ran)
+
+    def upsert(self, table, cols, rows, keys):
+        return db.upsert(self.conn, table, [dict(zip(cols, r)) for r in rows], cols, keys)
+
+    def delete_in(self, table, col, values):
+        return db.delete_in(self.conn, table, col, values)
+
+    def close(self):
+        self.conn.close()
+
+
+class HttpsSink:
+    def __init__(self, endpoint: str, token: str, batch_rows: int = 2000, verify: bool = True):
+        from .http import make_session
+        if not token:
+            raise SystemExit("sync.https.token is empty in config.toml")
+        self.endpoint, self.batch, self.verify = endpoint, batch_rows, verify
+        self.s = make_session()
+        self.s.headers.update({"Authorization": f"Bearer {token}", "Content-Type": "application/json",
+                               "Content-Encoding": "gzip"})
+        st = self._post({"op": "status"})
+        missing = st.get("missing_migrations") or []
+        if missing:
+            raise SystemExit(f"Server is missing migrations {missing}. Run cli/migrate.php on the server first.")
+        log.info("server ok: db=%s, migrations=%s", st.get("db"), st.get("applied"))
+
+    def _post(self, payload: dict) -> dict:
+        body = gzip.compress(json.dumps(payload, default=_jsonable, allow_nan=False).encode("utf-8"))
+        r = self.s.post(self.endpoint, data=body, timeout=180, verify=self.verify)
+        try:
+            js = r.json()
+        except ValueError:
+            raise RuntimeError(f"ingest HTTP {r.status_code}: {r.text[:300]}")
+        if r.status_code != 200 or not js.get("ok"):
+            raise RuntimeError(f"ingest error {r.status_code}: {js.get('error')}")
+        return js
+
+    def upsert(self, table, cols, rows, keys):
+        n = 0
+        for i in range(0, len(rows), self.batch):
+            chunk = [[_jsonable(v) for v in r] for r in rows[i:i + self.batch]]
+            n += int(self._post({"op": "upsert", "table": table, "cols": cols, "keys": keys,
+                                 "rows": chunk}).get("rows", 0))
+        return n
+
+    def delete_in(self, table, col, values):
+        n = 0
+        vals = [_jsonable(v) for v in values]
+        for i in range(0, len(vals), 1000):
+            n += int(self._post({"op": "delete_in", "table": table, "col": col,
+                                 "values": vals[i:i + 1000]}).get("rows", 0))
+        return n
+
+    def close(self):
+        self.s.close()
+
+
+def make_sink(cfg):
+    mode = cfg.get("sync", "mode", default="https")
+    if mode == "direct":
+        return DirectSink(cfg.get("sync", "direct", "url"))
+    h = cfg.get("sync", "https", default={})
+    return HttpsSink(h.get("endpoint"), h.get("token"), int(h.get("batch_rows", 2000)), bool(h.get("verify_tls", True)))
+
+
+def _rows(df: pd.DataFrame, cols: list[str]) -> list[list]:
+    df = df.reindex(columns=cols)
+    df = df.astype(object).where(pd.notna(df), None)
+    return df.values.tolist()
+
+
+# ---------------------------------------------------------------------- main
+def run(cfg, lake, full: bool = False, analysis_dir=None) -> dict:
+    lake.restore_registry()
+    defs = lake.save_series_defs()
+    st = lake.state()
+    touched = st.get("touched", {})
+    sink = make_sink(cfg)
+    stats = {}
+    new_offset = int(st.get("log_offset", 0))
+    try:
+        # reference data
+        srcs = pd.DataFrame(registry.SOURCES)
+        stats["source"] = sink.upsert("source", ["id", "code", "name", "publisher", "url", "licence", "attribution",
+                                                 "access_kind", "notes"],
+                                      _rows(srcs, ["id", "code", "name", "publisher", "url", "licence",
+                                                   "attribution", "access_kind", "notes"]), ["id"])
+        regions = pd.DataFrame(region_rows())
+        projects, milestones, attributes = lake.read_projects()
+        if not projects.empty:
+            subs = projects.dropna(subset=["subregion_code"]).drop_duplicates("subregion_code")
+            if len(subs):
+                sub_rows = pd.DataFrame({"code": subs["subregion_code"],
+                                         "name": subs["subregion_code"].str.split(":").str[-1].str.replace("_", " ").str.title(),
+                                         "level": "subregion", "parent_code": subs["region_code"], "iso2": None})
+                regions = pd.concat([regions, sub_rows], ignore_index=True)
+        rcols = ["code", "name", "level", "parent_code", "iso2"]
+        stats["region"] = sink.upsert("region", rcols, _rows(regions.drop_duplicates("code"), rcols), ["code"])
+
+        # series with coverage stats
+        obs = lake.read_daily()
+        cov = obs.groupby("series_code").agg(first_date=("obs_date", "min"), last_date=("obs_date", "max"),
+                                             n_obs=("value", "size")).reset_index()
+        defs = defs.merge(cov, left_on="code", right_on="series_code", how="left")
+        for c in ("first_date", "last_date"):
+            defs[c] = pd.to_datetime(defs[c]).dt.date
+        scols = ["id", "code", "name", "category", "unit", "native_freq", "region_code", "source_id", "agg_method",
+                 "fill_method", "is_target", "tags", "description", "first_date", "last_date", "n_obs"]
+        stats["series"] = sink.upsert("series", scols, _rows(defs, scols), ["id"])
+
+        # observations: changed rows only (or everything with --full)
+        if full:
+            send = obs
+            replace_codes = list(obs["series_code"].unique())
+        else:
+            parts, replace_codes = [], []
+            for code, since in touched.items():
+                part = obs[obs["series_code"] == code]
+                if since == "ALL":
+                    replace_codes.append(code)
+                else:
+                    part = part[part["obs_date"] >= pd.Timestamp(since)]
+                parts.append(part)
+            send = pd.concat(parts, ignore_index=True) if parts else obs.iloc[0:0]
+        if replace_codes:
+            # step series rebuilt from scratch: remove stale change-points first
+            stats["obs_deleted"] = sink.delete_in("observation_daily", "series_id",
+                                                  [series_id(c) for c in replace_codes])
+        send = send.assign(series_id=send["series_code"].map(series_id),
+                           obs_date=send["obs_date"].dt.date, flag=send["flag"].fillna(0).astype(int))
+        stats["observation_daily"] = sink.upsert("observation_daily", ["series_id", "obs_date", "value", "flag"],
+                                                 _rows(send, ["series_id", "obs_date", "value", "flag"]),
+                                                 ["series_id", "obs_date"])
+
+        # half-hourly (optional — large)
+        if cfg.get("sync", "sync_half_hourly", default=False):
+            since = touched.get("UK.POWER.MID.BASE")
+            if full or since:
+                hh = lake.read_hh("UK.POWER.MID.HH")
+                if not hh.empty:
+                    if not full and since != "ALL":
+                        hh = hh[pd.to_datetime(hh["settlement_date"]) >= pd.Timestamp(since)]
+                    hh["series_id"] = series_id("UK.POWER.MID.HH")
+                    hcols = ["series_id", "settlement_date", "settlement_period", "start_time_utc", "value"]
+                    stats["observation_hh"] = sink.upsert("observation_hh", hcols, _rows(hh, hcols),
+                                                          hcols[:3])
+
+        # projects: replace each touched source wholesale
+        src_touched = list(projects["_src"].unique()) if (full and not projects.empty) else \
+            (st.get("touched_projects") or [])
+        if src_touched and not projects.empty:
+            ids = [registry.SOURCE_ID[s] for s in src_touched if s in registry.SOURCE_ID]
+            stats["project_deleted"] = sink.delete_in("project", "primary_source_id", ids)
+            p = projects[projects["_src"].isin(src_touched)]
+            pids = set(p["id"].astype("int64"))
+            m = milestones[milestones["project_id"].astype("int64").isin(pids)] if not milestones.empty else milestones
+            a = attributes[attributes["project_id"].astype("int64").isin(pids)] if not attributes.empty else attributes
+            for c in ("latitude", "longitude"):
+                p[c] = pd.to_numeric(p[c], errors="coerce")
+            stats["project"] = sink.upsert("project", PROJECT_COLS, _rows(p, PROJECT_COLS), ["id"])
+            mcols = ["project_id", "milestone", "source_id", "event_date", "date_precision", "is_estimate", "note"]
+            if not m.empty:
+                m = m.assign(event_date=pd.to_datetime(m["event_date"]).dt.date)
+                stats["project_milestone"] = sink.upsert("project_milestone", mcols, _rows(m, mcols), mcols[:3])
+            acols = ["project_id", "attr_key", "source_id", "value_text", "value_num", "unit"]
+            if not a.empty:
+                stats["project_attribute"] = sink.upsert("project_attribute", acols, _rows(a, acols), acols[:3])
+
+        # analysis results written by `ukpp correlate`
+        pending = st.get("pending_analysis") or []
+        if full:
+            pending = sorted(str(p.parent) for p in (cfg.reports_dir / "analysis").glob("*/run.json"))
+        for run_dir in pending:
+            stats.update(_sync_analysis(sink, run_dir))
+
+        # job log (every job from every run since the last sync)
+        from . import runlog
+        offset = 0 if full else int(st.get("log_offset", 0))
+        ent, new_offset = runlog.unsynced_entries(offset)
+        if not ent.empty:
+            lcols = ["run_uid", "job", "source_id", "started_at", "finished_at", "status", "rows_written", "message"]
+            ent = ent.drop_duplicates(["run_uid", "job"], keep="last")
+            stats["ingest_log"] = sink.upsert("ingest_log", lcols, _rows(ent, lcols), ["run_uid", "job"])
+    finally:
+        sink.close()
+
+    st = lake.state()
+    st["touched"] = {}
+    st["touched_projects"] = []
+    st["pending_analysis"] = []
+    st["last_sync"] = datetime.utcnow().isoformat(timespec="seconds")
+    st["log_offset"] = new_offset
+    lake.save_state(st)
+    return stats
+
+
+def _sync_analysis(sink, run_dir) -> dict:
+    from pathlib import Path
+    d = Path(run_dir)
+    out = {}
+    if not (d / "run.json").exists():
+        return out
+    meta = json.loads((d / "run.json").read_text(encoding="utf-8"))
+    rcols = ["id", "run_uid", "kind", "target_series_id", "params_json", "started_at", "finished_at", "status", "summary"]
+    sink.upsert("analysis_run", rcols, [[meta.get(c) for c in rcols]], ["id"])
+    for table, keys in (("correlation_result", ["run_id", "feature_series_id", "transform", "lag_days", "window_code"]),
+                        ("correlation_rolling", ["run_id", "feature_series_id", "transform", "lag_days", "obs_date"]),
+                        ("granger_result", ["run_id", "feature_series_id"])):
+        f = d / f"{table}.parquet"
+        if f.exists():
+            df = pd.read_parquet(f)
+            if "obs_date" in df:
+                df["obs_date"] = pd.to_datetime(df["obs_date"]).dt.date
+            out[table] = sink.upsert(table, list(df.columns), _rows(df, list(df.columns)), keys)
+    return out

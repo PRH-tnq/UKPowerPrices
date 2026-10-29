@@ -1,0 +1,189 @@
+"""Catalogue of data sources and series definitions.
+
+Fetchers and loaders call `define_series(...)` for every series they write;
+the definitions are persisted in the lake (series.parquet) and synced to the
+`series` table. Adding a new data feed = add a SOURCE row + a fetcher module.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, asdict, field
+
+from .ids import series_id
+
+# ---------------------------------------------------------------- sources
+# id values are permanent; never renumber. 90+ reserved for derived/paid.
+SOURCES = [
+    dict(id=1, code="ELEXON", name="Elexon BMRS Insights Solution API", publisher="Elexon",
+         url="https://data.elexon.co.uk/bmrs/api/v1", licence="BMRS Data Licence",
+         attribution="Contains BMRS data © Elexon Limited copyright and database right", access_kind="api"),
+    dict(id=2, code="FRED", name="FRED (EIA, IMF and Fed series)", publisher="Federal Reserve Bank of St. Louis",
+         url="https://fred.stlouisfed.org", licence="Public domain (US EIA/IMF source data)",
+         attribution="Source: U.S. EIA, IMF, Board of Governors via FRED", access_kind="api"),
+    dict(id=3, code="EIA", name="EIA Open Data API v2", publisher="U.S. Energy Information Administration",
+         url="https://api.eia.gov/v2", licence="Public domain", attribution="Source: U.S. EIA", access_kind="api"),
+    dict(id=4, code="OPENMETEO", name="Open-Meteo historical weather (ERA5)", publisher="Open-Meteo / ECMWF Copernicus",
+         url="https://open-meteo.com", licence="CC BY 4.0",
+         attribution="Weather data by Open-Meteo.com (ERA5, Copernicus)", access_kind="api"),
+    dict(id=5, code="NGT_SAP", name="GB gas System Average Price", publisher="National Gas Transmission / ONS",
+         url="https://www.ons.gov.uk/economy/economicoutputandproductivity/output/datasets/systemaveragepricesapofgas",
+         licence="OGL v3", attribution="Source: National Gas Transmission, ONS", access_kind="file"),
+    dict(id=6, code="REPD", name="Renewable Energy Planning Database", publisher="DESNZ",
+         url="https://www.gov.uk/government/publications/renewable-energy-planning-database-quarterly-extract",
+         licence="OGL v3", attribution="Contains public sector information licensed under the Open Government Licence v3.0 (DESNZ REPD)",
+         access_kind="file"),
+    dict(id=7, code="GEM_SOLAR", name="Global Solar Power Tracker", publisher="Global Energy Monitor",
+         url="https://globalenergymonitor.org/projects/global-solar-power-tracker/", licence="CC BY 4.0",
+         attribution="Global Solar Power Tracker, Global Energy Monitor", access_kind="file"),
+    dict(id=8, code="GEM_WIND", name="Global Wind Power Tracker", publisher="Global Energy Monitor",
+         url="https://globalenergymonitor.org/projects/global-wind-power-tracker/", licence="CC BY 4.0",
+         attribution="Global Wind Power Tracker, Global Energy Monitor", access_kind="file"),
+    dict(id=9, code="GEM_GOGET", name="Global Oil and Gas Extraction Tracker", publisher="Global Energy Monitor",
+         url="https://globalenergymonitor.org/projects/global-oil-gas-extraction-tracker/", licence="CC BY 4.0",
+         attribution="Global Oil and Gas Extraction Tracker, Global Energy Monitor", access_kind="file"),
+    dict(id=10, code="GEM_GOGPT", name="Global Oil and Gas Plant Tracker", publisher="Global Energy Monitor",
+         url="https://globalenergymonitor.org/projects/global-oil-gas-plant-tracker/", licence="CC BY 4.0",
+         attribution="Global Oil and Gas Plant Tracker, Global Energy Monitor", access_kind="file"),
+    dict(id=11, code="GEM_HYDRO", name="Global Hydropower Tracker", publisher="Global Energy Monitor",
+         url="https://globalenergymonitor.org/projects/global-hydropower-tracker/", licence="CC BY 4.0",
+         attribution="Global Hydropower Tracker, Global Energy Monitor", access_kind="file"),
+    dict(id=12, code="GEM_GGIT", name="Global Gas Infrastructure Tracker (LNG, pipelines)", publisher="Global Energy Monitor",
+         url="https://globalenergymonitor.org/projects/global-gas-infrastructure-tracker/", licence="CC BY 4.0",
+         attribution="Global Gas Infrastructure Tracker, Global Energy Monitor", access_kind="file"),
+    dict(id=13, code="GEM_GIPT", name="Global Integrated Power Tracker", publisher="Global Energy Monitor",
+         url="https://globalenergymonitor.org/projects/global-integrated-power-tracker/", licence="CC BY 4.0",
+         attribution="Global Integrated Power Tracker, Global Energy Monitor", access_kind="file"),
+    dict(id=14, code="GEM_BIO", name="Global Bioenergy Power Tracker", publisher="Global Energy Monitor",
+         url="https://globalenergymonitor.org/projects/global-bioenergy-power-tracker/", licence="CC BY 4.0",
+         attribution="Global Bioenergy Power Tracker, Global Energy Monitor", access_kind="file"),
+    dict(id=15, code="GEM_GEO", name="Global Geothermal Power Tracker", publisher="Global Energy Monitor",
+         url="https://globalenergymonitor.org/projects/global-geothermal-power-tracker/", licence="CC BY 4.0",
+         attribution="Global Geothermal Power Tracker, Global Energy Monitor", access_kind="file"),
+    dict(id=16, code="GEM_NUCLEAR", name="Global Nuclear Power Tracker", publisher="Global Energy Monitor",
+         url="https://globalenergymonitor.org/projects/global-nuclear-power-tracker/", licence="CC BY 4.0",
+         attribution="Global Nuclear Power Tracker, Global Energy Monitor", access_kind="file"),
+    dict(id=17, code="GEM_COAL", name="Global Coal Plant Tracker", publisher="Global Energy Monitor",
+         url="https://globalenergymonitor.org/projects/global-coal-plant-tracker/", licence="CC BY 4.0",
+         attribution="Global Coal Plant Tracker, Global Energy Monitor", access_kind="file"),
+    dict(id=18, code="EIA860", name="EIA-860 Annual Electric Generator Report", publisher="U.S. EIA",
+         url="https://www.eia.gov/electricity/data/eia860/", licence="Public domain",
+         attribution="Source: U.S. EIA Form EIA-860", access_kind="file"),
+    dict(id=19, code="EI_SR", name="Statistical Review of World Energy", publisher="Energy Institute",
+         url="https://www.energyinst.org/statistical-review", licence="EI terms (free with attribution)",
+         attribution="Energy Institute Statistical Review of World Energy", access_kind="file"),
+    dict(id=20, code="OPEC_ASB", name="OPEC Annual Statistical Bulletin", publisher="OPEC",
+         url="https://asb.opec.org", licence="OPEC terms", attribution="Source: OPEC Annual Statistical Bulletin",
+         access_kind="file"),
+    dict(id=21, code="MANUAL", name="Manually supplied series", publisher="various", url=None,
+         licence="see file notes", attribution=None, access_kind="manual"),
+    dict(id=22, code="OFGEM", name="Ofgem energy price cap", publisher="Ofgem",
+         url="https://www.ofgem.gov.uk/energy-price-cap", licence="OGL v3",
+         attribution="Source: Ofgem", access_kind="manual"),
+    dict(id=90, code="DERIVED", name="Derived by UKPP pipeline", publisher="UKPP", url=None,
+         licence="derived", attribution=None, access_kind="derived"),
+    dict(id=91, code="PAID_1", name="Commercial project feed (reserved)", publisher="TBC", url=None,
+         licence="commercial — do not redistribute", attribution=None, access_kind="paid",
+         notes="Reserved for a future Rystad / Wood Mackenzie / GlobalData import"),
+]
+SOURCE_ID = {s["code"]: s["id"] for s in SOURCES}
+
+
+# ---------------------------------------------------------------- series
+@dataclass
+class SeriesDef:
+    code: str
+    name: str
+    category: str
+    unit: str
+    source: str
+    native_freq: str = "D"
+    region_code: str | None = None
+    agg_method: str = "mean"
+    fill_method: str = "none"
+    is_target: int = 0
+    tags: str | None = None
+    description: str | None = None
+    id: int = field(init=False)
+
+    def __post_init__(self):
+        self.code = self.code.upper()
+        self.id = series_id(self.code)
+
+    def row(self) -> dict:
+        d = asdict(self)
+        d["source_id"] = SOURCE_ID[d.pop("source")]
+        return d
+
+
+_REGISTRY: dict[str, SeriesDef] = {}
+
+
+def define_series(code: str, name: str, category: str, unit: str, source: str, **kw) -> SeriesDef:
+    sd = SeriesDef(code=code, name=name, category=category, unit=unit, source=source, **kw)
+    existing = _REGISTRY.get(sd.code)
+    if existing is None:
+        for other in _REGISTRY.values():
+            if other.id == sd.id:
+                raise RuntimeError(f"series id collision: {sd.code} vs {other.code}; rename one")
+    _REGISTRY[sd.code] = sd
+    return sd
+
+
+def registered() -> list[SeriesDef]:
+    return list(_REGISTRY.values())
+
+
+def get(code: str) -> SeriesDef | None:
+    return _REGISTRY.get(code.upper())
+
+
+# Static definitions for the fixed price/fundamental series.
+def _static():
+    E, F = "ELEXON", "FRED"
+    t = dict(region_code="GBR")
+    define_series("UK.POWER.MID.BASE", "GB power — daily baseload (market index, mean of half-hours)", "power_price",
+                  "GBP/MWh", E, is_target=1, **t,
+                  description="Mean of the half-hourly Market Index Price; each half-hour is the volume-weighted price across APX/EPEX and N2EX. Days with fewer than 40 periods are left blank.")
+    define_series("UK.POWER.MID.PEAK", "GB power — peak (SP15-38, 07:00-19:00, weekdays)", "power_price",
+                  "GBP/MWh", E, is_target=1, fill_method="ffill_limited", **t)
+    define_series("UK.POWER.MID.OFFPEAK", "GB power — off-peak", "power_price", "GBP/MWh", E, **t)
+    define_series("UK.POWER.MID.MAX", "GB power — daily max half-hour price", "power_price", "GBP/MWh", E, agg_method="max", **t)
+    define_series("UK.POWER.MID.MIN", "GB power — daily min half-hour price", "power_price", "GBP/MWh", E, agg_method="min", **t)
+    define_series("UK.POWER.MID.STD", "GB power — intraday price volatility (std dev)", "power_price", "GBP/MWh", E, **t)
+    define_series("UK.POWER.MID.NEGHH", "GB power — half-hours with negative price", "power_price", "count", E, agg_method="sum", **t)
+    define_series("UK.POWER.MID.VOLUME", "GB power — market index traded volume", "power_volume", "MWh", E, agg_method="sum", **t)
+    define_series("UK.POWER.SSP.MEAN", "GB imbalance — system sell price (daily mean)", "power_price", "GBP/MWh", E, **t)
+    define_series("UK.POWER.SBP.MEAN", "GB imbalance — system buy price (daily mean)", "power_price", "GBP/MWh", E, **t)
+    define_series("UK.DEMAND.INDO", "GB initial national demand outturn (daily mean)", "demand", "MW", E, **t)
+    define_series("UK.TEMP.ELEXON", "GB temperature (Elexon TEMP, daily)", "weather", "degC", E, **t)
+    define_series("UK.GEN.TOTAL", "GB transmission generation — total", "generation", "GWh", E, agg_method="sum", **t)
+    define_series("UK.GEN.SHARE.WIND", "GB generation share — wind", "generation", "%", E, **t)
+    define_series("UK.GEN.SHARE.GAS", "GB generation share — gas (CCGT+OCGT)", "generation", "%", E, **t)
+    define_series("UK.GEN.INTERCONNECT.NET", "GB net interconnector imports", "generation", "GWh", E, agg_method="sum", **t)
+
+    w = dict(fill_method="ffill_limited")
+    define_series("OIL.BRENT", "Brent crude spot (FOB)", "oil_price", "USD/bbl", F, region_code="GLOBAL", **w)
+    define_series("OIL.WTI", "WTI crude spot (Cushing)", "oil_price", "USD/bbl", F, region_code="USA", **w)
+    define_series("GAS.HENRYHUB", "Henry Hub natural gas spot", "gas_price", "USD/MMBtu", F, region_code="USA", **w)
+    define_series("FX.GBPUSD", "US dollars per pound sterling", "fx", "USD/GBP", F, **w)
+    define_series("FX.USDEUR", "US dollars per euro", "fx", "USD/EUR", F, **w)
+    m = dict(native_freq="M", fill_method="ffill")
+    define_series("GAS.EUROPE.IMF", "European natural gas (IMF, monthly)", "gas_price", "USD/MMBtu", F, region_code="EUROPE", **m)
+    define_series("GAS.JAPAN_LNG.IMF", "Japan LNG (IMF, monthly)", "gas_price", "USD/MMBtu", F, region_code="JPN", **m)
+    define_series("COAL.AUSTRALIA.IMF", "Australian thermal coal (IMF, monthly)", "coal_price", "USD/t", F, region_code="AUS", **m)
+
+    O = "OPENMETEO"
+    define_series("UK.WX.TEMP", "GB population-weighted mean temperature", "weather", "degC", O, **t)
+    define_series("UK.WX.HDD", "GB heating degree days (base 15.5°C)", "weather", "degree-days", O, agg_method="sum", **t)
+    define_series("UK.WX.WIND100", "GB offshore-cluster wind speed at 100 m", "weather", "m/s", O, **t)
+    define_series("UK.WX.WINDPOWER", "GB wind power index (cubic, capped)", "weather", "index", O, **t,
+                  description="Mean of min(v,13)^3/13^3 over hours — a proxy for wind capacity factor.")
+    define_series("UK.WX.SOLAR", "GB shortwave radiation (daily sum)", "weather", "MJ/m2", O, agg_method="sum", **t)
+
+    D = "DERIVED"
+    define_series("OIL.BRENT.GBP", "Brent crude in sterling", "oil_price", "GBP/bbl", D, region_code="GLOBAL", **w)
+    define_series("UK.GAS.SAP.GBPMWH", "GB gas SAP converted to GBP/MWh(th)", "gas_price", "GBP/MWh", D, **t)
+    define_series("UK.POWER.SPARK.CLEAN", "GB clean spark spread (baseload, 50% eff.)", "derived", "GBP/MWh", D, **t,
+                  description="Power - gas/0.5 - 0.365 tCO2/MWh x carbon (UKA, else EUA in GBP)")
+
+
+_static()
