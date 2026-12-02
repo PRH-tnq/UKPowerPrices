@@ -8,9 +8,11 @@ Automatic sources are fetched by `python -m ukpp fetch`. File sources are downlo
 | Source | Series | History | Licence |
 |---|---|---|---|
 | Elexon Insights (BMRS) | GB market index price & volume (half-hourly) → baseload, peak, off-peak, max, min, volatility, negative half-hours; imbalance SSP/SBP; generation by fuel; demand; temperature | Mar 2001 → (generation ~2008 →) | BMRS Data Licence — attribution required |
-| FRED | Brent, WTI, Henry Hub (EIA); GBP/USD, EUR/USD (Fed); European gas, Japan LNG, Australian coal (IMF, monthly) | 1986/1997 → | Public domain |
+| EIA API v2 (free key, required) | Brent, WTI (1986/87 →), Henry Hub (1997 →) daily spot; refined-product spots (ULSD, gasoline, jet) | 1986 → | Public domain |
+| European Central Bank | GBP/USD (derived), EUR/USD, GBP/EUR daily reference rates | 1999 → | ECB reuse policy, attribution |
+| World Bank Pink Sheet | European gas, Japan LNG, US gas, Australian and South African coal (monthly) | 1960 → | CC BY 4.0 |
 | Open-Meteo ERA5 | GB population-weighted temperature, heating degree days, offshore wind speed at 100 m and a wind power index, solar irradiance | 1995 → (lags ~5 days) | CC BY 4.0 |
-| EIA API v2 (optional key) | Refined product spots (ULSD, gasoline, jet) | 1986 → | Public domain |
+| FRED (fallback only) | Brent, WTI, Henry Hub when no EIA key is set. From some networks FRED never answers; the pipeline gives up after one 30-second attempt | — | Public domain |
 
 Run `python -m ukpp probe` to confirm each endpoint. A few Elexon datasets are tried in several documented
 forms; the first that answers is remembered.

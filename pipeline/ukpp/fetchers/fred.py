@@ -1,7 +1,9 @@
-"""Daily/monthly benchmark prices from FRED (no API key needed).
+"""FALLBACK for Brent, WTI and Henry Hub when no EIA API key is configured.
 
-FRED republishes EIA spot prices (Brent since 1987, WTI 1986, Henry Hub 1997),
-Fed exchange rates and IMF monthly commodity benchmarks.
+FRED republishes the EIA spot series without a key, but from some networks its firewall accepts
+the connection and never answers. So: one attempt per request, a short timeout, and the first
+failure abandons FRED for this run rather than stalling the pipeline. The primary sources are
+EIA (oil/gas), the ECB (FX) and the World Bank Pink Sheet (monthly gas/coal).
 """
 from __future__ import annotations
 
@@ -20,11 +22,6 @@ MAP = {
     "OIL.BRENT": "DCOILBRENTEU",
     "OIL.WTI": "DCOILWTICO",
     "GAS.HENRYHUB": "DHHNGSP",
-    "FX.GBPUSD": "DEXUSUK",
-    "FX.USDEUR": "DEXUSEU",
-    "GAS.EUROPE.IMF": "PNGASEUUSDM",
-    "GAS.JAPAN_LNG.IMF": "PNGASJPUSDM",
-    "COAL.AUSTRALIA.IMF": "PCOALAUUSDM",
 }
 
 
@@ -45,7 +42,11 @@ def fetch(http, lake, start) -> int:
     for code, fred_id in MAP.items():
         last = lake.last_date(code)
         since = max(start, last - timedelta(days=10)) if last else start   # re-pull recent: revisions
-        raw = http.get(FRED_CSV, params={"id": fred_id, "cosd": since.isoformat()}, as_json=False)
+        try:
+            raw = http.get_once(FRED_CSV, params={"id": fred_id, "cosd": since.isoformat()}, as_json=False, timeout=30)
+        except Exception as e:
+            raise RuntimeError(f"FRED did not answer ({type(e).__name__}); add an EIA API key to config.toml "
+                               f"[api_keys] eia to use the EIA directly") from None
         df = parse_fred_csv(raw, code)
         n = lake.write_daily(df)
         log.info("FRED %-20s %-12s %6d rows (%s -> %s)", code, fred_id, n,

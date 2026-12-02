@@ -47,6 +47,18 @@ def build(lake) -> int:
                                          "value": spark.values}))
     if not out:
         return 0
-    n = lake.write_daily(pd.concat(out, ignore_index=True))
+    # Never extend a derived series past the last real observation of its inputs: the 5-day
+    # forward fill is for weekend gaps, not for running on after a source stops.
+    last = lake.read_daily(codes=codes).groupby("series_code")["obs_date"].max()
+    inputs = {"OIL.BRENT.GBP": ["OIL.BRENT", "FX.GBPUSD"], "UK.GAS.SAP.GBPMWH": ["UK.GAS.SAP"],
+              "UK.POWER.SPARK.CLEAN": ["UK.POWER.MID.BASE", "UK.GAS.SAP"]}
+    trimmed = []
+    for f in out:
+        code = f["series_code"].iloc[0] if len(f) else None
+        ends = [last[c] for c in inputs.get(code, []) if c in last.index]
+        if ends:
+            f = f[pd.to_datetime(f["obs_date"]) <= min(ends)]
+        trimmed.append(f)
+    n = lake.write_daily(pd.concat(trimmed, ignore_index=True), replace_series=True)
     log.info("derived: %d rows", n)
     return n

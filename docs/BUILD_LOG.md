@@ -1,5 +1,25 @@
 # Build log
 
+## Source change: FRED replaced (2 Dec 2026)
+
+First live `probe` on the PC: every Elexon endpoint answered and matched the parsers, but FRED accepted
+connections and never replied (a read timeout even with a browser user-agent), while EIA, the ECB, the World Bank
+and Open-Meteo were all reachable. Changes:
+
+| Series | Was | Now |
+|---|---|---|
+| Brent, WTI, Henry Hub | FRED | EIA API v2 (`petroleum/pri/spt` RBRTE/RWTC, `natural-gas/pri/fut` RNGWHHD); FRED kept as a no-key fallback, one 30 s attempt |
+| GBP/USD, EUR/USD (+ GBP/EUR) | FRED (Fed H.10, from 1971) | ECB reference rates, from 1999 (GBP/USD = USD/EUR ÷ GBP/EUR) |
+| Monthly gas and coal benchmarks | FRED (IMF) | World Bank Pink Sheet (+ US gas, South African coal) |
+
+Also fixed: manual CSV dates written year-first (2026-11-12) were parsed day-first (11 Dec) because the import
+defaulted to `dayfirst=True` for UK files. ISO dates are now always parsed as ISO. Derived series no longer run past
+the last real date of their inputs. Verified on the exact PC package set (pandas 3.1.2, numpy 2.4.6, scipy 1.17.1,
+statsmodels 0.15.0, SQLAlchemy 2.1.9) with deprecation warnings treated as errors.
+
+Lesson: probe each external source individually with a short timeout before a long first fetch. A source that
+accepts the connection but never answers looks like a hang, not an error.
+
 ## Local portal (2 Dec 2026)
 
 Decision: the portal runs only on Phil's PC; Krystal holds just the MySQL database, reached through an SSH tunnel

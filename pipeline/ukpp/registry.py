@@ -78,6 +78,12 @@ SOURCES = [
     dict(id=22, code="OFGEM", name="Ofgem energy price cap", publisher="Ofgem",
          url="https://www.ofgem.gov.uk/energy-price-cap", licence="OGL v3",
          attribution="Source: Ofgem", access_kind="manual"),
+    dict(id=23, code="ECB", name="ECB euro foreign exchange reference rates", publisher="European Central Bank",
+         url="https://data.ecb.europa.eu/data/datasets/EXR", licence="ECB data reuse policy (free, attribution)",
+         attribution="Source: European Central Bank", access_kind="api"),
+    dict(id=24, code="WB_PINK", name="World Bank Commodity Price Data (Pink Sheet)", publisher="World Bank",
+         url="https://www.worldbank.org/en/research/commodity-markets", licence="CC BY 4.0",
+         attribution="World Bank Commodity Price Data (The Pink Sheet)", access_kind="file"),
     dict(id=90, code="DERIVED", name="Derived by UKPP pipeline", publisher="UKPP", url=None,
          licence="derived", attribution=None, access_kind="derived"),
     dict(id=91, code="PAID_1", name="Commercial project feed (reserved)", publisher="TBC", url=None,
@@ -138,7 +144,7 @@ def get(code: str) -> SeriesDef | None:
 
 # Static definitions for the fixed price/fundamental series.
 def _static():
-    E, F = "ELEXON", "FRED"
+    E = "ELEXON"
     t = dict(region_code="GBR")
     define_series("UK.POWER.MID.BASE", "GB power — daily baseload (market index, mean of half-hours)", "power_price",
                   "GBP/MWh", E, is_target=1, **t,
@@ -161,15 +167,22 @@ def _static():
     define_series("UK.GEN.INTERCONNECT.NET", "GB net interconnector imports", "generation", "GWh", E, agg_method="sum", **t)
 
     w = dict(fill_method="ffill_limited")
-    define_series("OIL.BRENT", "Brent crude spot (FOB)", "oil_price", "USD/bbl", F, region_code="GLOBAL", **w)
-    define_series("OIL.WTI", "WTI crude spot (Cushing)", "oil_price", "USD/bbl", F, region_code="USA", **w)
-    define_series("GAS.HENRYHUB", "Henry Hub natural gas spot", "gas_price", "USD/MMBtu", F, region_code="USA", **w)
-    define_series("FX.GBPUSD", "US dollars per pound sterling", "fx", "USD/GBP", F, **w)
-    define_series("FX.USDEUR", "US dollars per euro", "fx", "USD/EUR", F, **w)
+    # Daily oil & gas spots come from the EIA API (FRED republishes the same EIA series and is
+    # used only as a fallback when no EIA key is configured).
+    define_series("OIL.BRENT", "Brent crude spot (FOB)", "oil_price", "USD/bbl", "EIA", region_code="GLOBAL", **w)
+    define_series("OIL.WTI", "WTI crude spot (Cushing)", "oil_price", "USD/bbl", "EIA", region_code="USA", **w)
+    define_series("GAS.HENRYHUB", "Henry Hub natural gas spot", "gas_price", "USD/MMBtu", "EIA", region_code="USA", **w)
+    define_series("FX.GBPUSD", "US dollars per pound sterling", "fx", "USD/GBP", "ECB", **w,
+                  description="Derived from ECB reference rates: (USD per EUR) / (GBP per EUR). From 1999.")
+    define_series("FX.USDEUR", "US dollars per euro", "fx", "USD/EUR", "ECB", **w)
+    define_series("FX.GBPEUR", "Pounds sterling per euro", "fx", "GBP/EUR", "ECB", **w)
     m = dict(native_freq="M", fill_method="ffill")
-    define_series("GAS.EUROPE.IMF", "European natural gas (IMF, monthly)", "gas_price", "USD/MMBtu", F, region_code="EUROPE", **m)
-    define_series("GAS.JAPAN_LNG.IMF", "Japan LNG (IMF, monthly)", "gas_price", "USD/MMBtu", F, region_code="JPN", **m)
-    define_series("COAL.AUSTRALIA.IMF", "Australian thermal coal (IMF, monthly)", "coal_price", "USD/t", F, region_code="AUS", **m)
+    P = "WB_PINK"
+    define_series("GAS.EUROPE.IMF", "European natural gas (World Bank Pink Sheet, monthly)", "gas_price", "USD/MMBtu", P, region_code="EUROPE", **m)
+    define_series("GAS.JAPAN_LNG.IMF", "Japan LNG (World Bank Pink Sheet, monthly)", "gas_price", "USD/MMBtu", P, region_code="JPN", **m)
+    define_series("COAL.AUSTRALIA.IMF", "Australian thermal coal (World Bank Pink Sheet, monthly)", "coal_price", "USD/t", P, region_code="AUS", **m)
+    define_series("COAL.SOUTHAFRICA.WB", "South African thermal coal (World Bank Pink Sheet, monthly)", "coal_price", "USD/t", P, region_code="ZAF", **m)
+    define_series("GAS.US.WB", "US natural gas (World Bank Pink Sheet, monthly)", "gas_price", "USD/MMBtu", P, region_code="USA", **m)
 
     O = "OPENMETEO"
     define_series("UK.WX.TEMP", "GB population-weighted mean temperature", "weather", "degC", O, **t)

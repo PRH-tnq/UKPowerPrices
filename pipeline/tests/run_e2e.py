@@ -31,7 +31,7 @@ reports_dir = "{w}/reports"
 start_date = "1995-01-01"
 uk_power_start = "2001-03-27"
 [api_keys]
-eia = ""
+eia = "{eia}"
 [sync]
 mode = "{mode}"
 sync_half_hourly = {hh}
@@ -95,13 +95,21 @@ def main():
     ap.add_argument("--token", default="")
     ap.add_argument("--hh", action="store_true")
     ap.add_argument("--skip-build", action="store_true", help="reuse an existing lake; only sync")
+    ap.add_argument("--no-eia-key", action="store_true", help="test the FRED fallback path")
+    ap.add_argument("--fred-hangs", action="store_true", help="simulate FRED never answering")
     a = ap.parse_args()
     w = Path(a.workdir).resolve()
     w.mkdir(parents=True, exist_ok=True)
     cfgp = w / "config.toml"
     cfgp.write_text(CONFIG.format(w=w.as_posix(), mode=a.sync if a.sync != "none" else "https", db_url=a.db_url,
-                                  endpoint=a.endpoint, token=a.token, hh="true" if a.hh else "false"), encoding="utf-8")
-    cli.Http = lambda *_a, **_k: synthetic.SynthHttp()
+                                  endpoint=a.endpoint, token=a.token, hh="true" if a.hh else "false",
+                                  eia="" if a.no_eia_key else "TEST-KEY"), encoding="utf-8")
+
+    def make_http(*_a, **_k):
+        h = synthetic.SynthHttp()
+        h.fred_hangs = a.fred_hangs
+        return h
+    cli.Http = make_http
     base = ["--config", str(cfgp)]
     t0 = time.time()
     if not a.skip_build:

@@ -71,6 +71,15 @@ class SynthHttp:
         params = params or {}
         if "fredgraph.csv" in url:
             return self._fred(params)
+        if "api.eia.gov" in url:
+            return self._eia(url, params)
+        if "data-api.ecb.europa.eu" in url:
+            return self._ecb(url, params)
+        if url.startswith("https://www.worldbank.org/"):
+            return (b'<html><a href="https://thedocs.worldbank.org/en/doc/abc-0050012026/related/'
+                    b'CMO-Historical-Data-Monthly.xlsx">Monthly prices</a></html>')
+        if url.endswith("CMO-Historical-Data-Monthly.xlsx"):
+            return self._pink()
         if "market-index" in url:
             return self._mid(params)
         if "system-prices" in url:
@@ -84,6 +93,54 @@ class SynthHttp:
         if "archive-api.open-meteo" in url:
             return self._meteo(params)
         raise RuntimeError(f"SynthHttp: unmocked {url}")
+
+    def get_once(self, url, params=None, timeout=20, as_json=True):
+        if getattr(self, "fred_hangs", False) and "fredgraph" in url:
+            raise TimeoutError("read timed out")
+        return self.get(url, params=params, as_json=as_json)
+
+    # -- EIA v2 (JSON, paged, values as strings, "NA" for gaps)
+    def _eia(self, url, p):
+        if p.get("api_key") in (None, "", "TEST-BAD"):
+            raise RuntimeError("403 Forbidden")
+        col = {"RBRTE": "brent", "RWTC": "brent", "RNGWHHD": "gas_ptherm"}.get(p["facets[series][]"], "brent")
+        s = WORLD.loc[p.get("start", "1995-01-01"):, col]
+        s = s[s.index.dayofweek < 5]
+        rows = [{"period": d.strftime("%Y-%m-%d"), "series": p["facets[series][]"], "value": f"{v:.2f}",
+                 "units": "$/BBL"} for d, v in s.items()]
+        for r in rows[::97]:
+            r["value"] = "NA"
+        off, ln = int(p.get("offset", 0)), int(p.get("length", 5000))
+        return {"response": {"total": str(len(rows)), "data": rows[off:off + ln]}}
+
+    # -- ECB (csvdata)
+    def _ecb(self, url, p):
+        cur = url.split("/D.")[1].split(".")[0]
+        s = WORLD.loc[max(p.get("startPeriod", "1999-01-04"), "1999-01-04"):]
+        s = s[s.index.dayofweek < 5]
+        val = s["usdeur"] if cur == "USD" else s["usdeur"] / s["gbpusd"]
+        out = pd.DataFrame({"KEY": f"EXR.D.{cur}.EUR.SP00.A", "FREQ": "D", "CURRENCY": cur, "CURRENCY_DENOM": "EUR",
+                            "EXR_TYPE": "SP00", "EXR_SUFFIX": "A", "TIME_PERIOD": s.index.strftime("%Y-%m-%d"),
+                            "OBS_VALUE": val.round(5).values, "OBS_STATUS": "A"})
+        return out.to_csv(index=False).encode()
+
+    # -- World Bank Pink Sheet workbook (header rows, then 1960M01-style periods)
+    def _pink(self):
+        m = WORLD.resample("MS").mean()
+        head = [["World Bank Commodity Price Data (The Pink Sheet)", None, None, None, None, None, None],
+                ["Monthly prices in nominal US dollars", None, None, None, None, None, None],
+                [None] * 7,
+                [None, "Crude oil, Brent", "Coal, Australian", "Coal, South African **", "Natural gas, US",
+                 "Natural gas, Europe", "Liquefied natural gas, Japan"],
+                [None, "($/bbl)", "($/mt)", "($/mt)", "($/mmbtu)", "($/mmbtu)", "($/mmbtu)"]]
+        body = [[d.strftime("%YM%m"), round(r.brent, 2), round(r.brent * 1.3, 2), "…" if i % 50 == 0 else round(r.brent, 2),
+                 round(r.gas_ptherm / 10, 2), round(r.gas_ptherm / 8, 2), round(r.gas_ptherm / 7, 2)]
+                for i, (d, r) in enumerate(m.iterrows())]
+        buf = io.BytesIO()
+        with pd.ExcelWriter(buf) as xw:
+            pd.DataFrame([["Description sheet"]]).to_excel(xw, sheet_name="AFOSHEET", index=False, header=False)
+            pd.DataFrame(head + body).to_excel(xw, sheet_name="Monthly Prices", index=False, header=False)
+        return buf.getvalue()
 
     # -- FRED
     def _fred(self, p):

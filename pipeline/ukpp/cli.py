@@ -60,14 +60,15 @@ def cmd_probe(args):
     print("Elexon Insights:")
     for name, status, detail in elexon.probe(http, lake):
         print(f"  [{status:5}] {name}: {detail[:160]}")
-    from .fetchers import fred
-    try:
-        raw = http.get(fred.FRED_CSV, params={"id": "DCOILBRENTEU", "cosd": (date.today() - timedelta(days=20)).isoformat()},
-                       as_json=False)
-        df = fred.parse_fred_csv(raw, "OIL.BRENT")
-        print(f"FRED: [ok   ] Brent last {df['obs_date'].max().date()} = {df['value'].iloc[-1]}")
-    except Exception as e:
-        print(f"FRED: [error] {e}")
+    from .fetchers import ecb, eia, worldbank
+    for label, fn in (("EIA", lambda: eia.probe(http, cfg.get("api_keys", "eia", default=""))),
+                      ("ECB FX", lambda: ecb.probe(http)),
+                      ("World Bank", lambda: worldbank.probe(http, cfg))):
+        try:
+            status, detail = fn()
+        except Exception as e:
+            status, detail = "error", f"{type(e).__name__}: {str(e)[:200]}"
+        print(f"{label}: [{status:5}] {detail}")
     try:
         js = http.get("https://archive-api.open-meteo.com/v1/archive",
                       params={"latitude": 51.5, "longitude": -0.1, "start_date": (date.today() - timedelta(days=30)).isoformat(),
@@ -100,19 +101,30 @@ def cmd_probe(args):
 
 def cmd_fetch(args):
     cfg, lake, http = _ctx(args)
-    from .fetchers import eia, elexon, fred, openmeteo
+    from .fetchers import ecb, eia, elexon, fred, openmeteo, worldbank
     start = date.fromisoformat(args.since) if args.since else cfg.start_date
     end = date.today() - timedelta(days=1)
     pstart = max(start, cfg.uk_power_start)
     only = set(args.only.split(",")) if args.only else None
+    key = cfg.get("api_keys", "eia", default="")
+
+    def oil_gas():
+        n = eia.fetch_benchmarks(http, lake, key, start)
+        if n >= 0:
+            return n
+        runlog.log.info("EIA: no api key configured; trying FRED for Brent/WTI/Henry Hub")
+        return fred.fetch(http, lake, start)
+
     jobs = [
-        ("fred", registry.SOURCE_ID["FRED"], lambda: fred.fetch(http, lake, start)),
+        ("eia_benchmarks", registry.SOURCE_ID["EIA"], oil_gas),
+        ("ecb_fx", registry.SOURCE_ID["ECB"], lambda: ecb.fetch(http, lake, start)),
+        ("worldbank_monthly", registry.SOURCE_ID["WB_PINK"], lambda: worldbank.fetch(http, lake, cfg, start)),
         ("elexon_mid", 1, lambda: elexon.fetch_mid(http, lake, pstart, end)),
         ("elexon_fuelhh", 1, lambda: elexon.fetch_fuelhh(http, lake, max(pstart, date(2008, 11, 1)), end)),
         ("elexon_demand_temp", 1, lambda: elexon.fetch_demand_temp(http, lake, max(pstart, date(2009, 1, 1)), end)),
         ("elexon_system_prices", 1, lambda: elexon.fetch_system_prices(http, lake, pstart, end)),
         ("openmeteo", registry.SOURCE_ID["OPENMETEO"], lambda: openmeteo.fetch(http, lake, cfg, start, end)),
-        ("eia", registry.SOURCE_ID["EIA"], lambda: eia.fetch_spot(http, lake, cfg.get("api_keys", "eia", default=""), start)),
+        ("eia_products", registry.SOURCE_ID["EIA"], lambda: eia.fetch_spot(http, lake, key, start)),
     ]
     for name, sid, fn in jobs:
         if only and not any(name.startswith(o) for o in only):
@@ -237,7 +249,7 @@ def main(argv=None):
     sp = ap.add_subparsers(dest="cmd", required=True)
     sp.add_parser("init").set_defaults(fn=cmd_init)
     sp.add_parser("probe").set_defaults(fn=cmd_probe)
-    p = sp.add_parser("fetch"); p.add_argument("--only", help="comma list: fred,elexon,elexon_mid,openmeteo,eia")
+    p = sp.add_parser("fetch"); p.add_argument("--only", help="comma list of job prefixes: eia,ecb,worldbank,elexon,elexon_mid,openmeteo")
     p.add_argument("--since", help="YYYY-MM-DD"); p.set_defaults(fn=cmd_fetch)
     sp.add_parser("import-files").set_defaults(fn=cmd_import_files)
     p = sp.add_parser("load-projects"); p.add_argument("--only", help="repd,gem,eia860"); p.set_defaults(fn=cmd_load_projects)

@@ -28,6 +28,27 @@ def _read_any(path: Path) -> pd.DataFrame:
     raise ValueError(f"cannot decode {path}")
 
 
+def parse_dates(col: pd.Series, fmt: str | None = None, dayfirst: bool = True) -> pd.Series:
+    """Parse a date column safely.
+
+    An explicit `date_format` wins. Otherwise ISO dates (2026-11-12, year first) are parsed as ISO:
+    pandas' dayfirst=True would otherwise read 2026-11-12 as 11 December. Anything else
+    (12/11/2026, Excel dates) uses dayfirst, the UK convention.
+    """
+    if fmt:
+        return pd.to_datetime(col, format=fmt, errors="coerce")
+    if pd.api.types.is_datetime64_any_dtype(col):
+        return pd.to_datetime(col, errors="coerce")
+    txt = col.astype(str).str.strip()
+    iso = txt.str.match(r"^\d{4}-\d{1,2}-\d{1,2}")
+    out = pd.Series(pd.NaT, index=col.index, dtype="datetime64[ns]")
+    if iso.any():
+        out[iso] = pd.to_datetime(txt[iso].str.slice(0, 10), format="%Y-%m-%d", errors="coerce")
+    if (~iso).any():
+        out[~iso] = pd.to_datetime(txt[~iso], dayfirst=dayfirst, errors="coerce")
+    return out
+
+
 def import_manual(lake, cfg) -> int:
     total = 0
     for spec in cfg.get("manual_series", default=[]) or []:
@@ -46,8 +67,7 @@ def import_manual(lake, cfg) -> int:
             if dcol not in df or vcol not in df:
                 log.warning("manual %s: %s lacks columns %s/%s (has %s)", code, f, dcol, vcol, list(df.columns)[:10])
                 continue
-            dates = pd.to_datetime(df[dcol], format=spec.get("date_format"), dayfirst=spec.get("dayfirst", True),
-                                   errors="coerce")
+            dates = parse_dates(df[dcol], spec.get("date_format"), spec.get("dayfirst", True))
             vals = pd.to_numeric(df[vcol].astype(str).str.replace(",", "").str.replace("£", ""), errors="coerce")
             out = pd.DataFrame({"series_code": code, "obs_date": dates, "value": vals}).dropna()
             n = lake.write_daily(out)

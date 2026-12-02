@@ -14,7 +14,13 @@ start_date = "1995-01-01"     # 30+ years where sources allow
 uk_power_start = "2001-03-27" # NETA go-live: first GB market-index data
 
 [api_keys]
-eia = ""                      # optional; free key at https://www.eia.gov/opendata/
+# Needed for Brent, WTI and Henry Hub (free, emailed in minutes): https://www.eia.gov/opendata/register.php
+# Without it the pipeline tries FRED, which does not answer from every network.
+eia = ""
+
+[sources]
+# Optional: pin the World Bank monthly workbook if the automatic link discovery ever fails.
+world_bank_monthly_url = ""
 
 [sync]
 # How the local pipeline writes to the Krystal MySQL database:

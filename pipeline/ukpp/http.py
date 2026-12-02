@@ -52,3 +52,12 @@ class Http:
             self.cache_dir.mkdir(parents=True, exist_ok=True)
             (self.cache_dir / f"{key}.cache").write_bytes(r.content)
         return r.json() if as_json else r.content
+
+    def get_once(self, url: str, params: dict | None = None, timeout: int = 20, as_json: bool = True):
+        """One attempt, no retries — for sources that can hang without answering (FRED from some
+        networks). A stalled source then costs `timeout` seconds instead of several minutes."""
+        self._wait()
+        r = requests.get(url, params=params, timeout=timeout, headers={"User-Agent": USER_AGENT})
+        r.raise_for_status()
+        return r.json() if as_json else r.content
+
