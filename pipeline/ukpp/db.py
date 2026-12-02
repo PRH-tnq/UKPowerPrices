@@ -15,14 +15,16 @@ from .runlog import log
 MIGRATIONS_DIR = PROJECT_DIR / "db" / "migrations"
 
 
-def connect(url: str):
-    """Return a raw PyMySQL connection from an SQLAlchemy-style URL."""
+def connect(target):
+    """PyMySQL connection from an SQLAlchemy-style URL or a dict of connect() arguments."""
     import pymysql
-    from sqlalchemy.engine import make_url
-    u = make_url(url)
-    return pymysql.connect(host=u.host, port=u.port or 3306, user=u.username, password=u.password,
-                           database=u.database, charset="utf8mb4", autocommit=False,
-                           local_infile=False, connect_timeout=20)
+    if isinstance(target, dict):
+        params = dict(target)
+    else:
+        from sqlalchemy.engine import make_url
+        u = make_url(target)
+        params = dict(host=u.host, port=u.port or 3306, user=u.username, password=u.password, database=u.database)
+    return pymysql.connect(**params, charset="utf8mb4", autocommit=False, local_infile=False, connect_timeout=20)
 
 
 def split_sql(sql: str) -> list[str]:

@@ -41,8 +41,8 @@ def _jsonable(v):
 
 
 class DirectSink:
-    def __init__(self, url: str):
-        self.conn = db.connect(url)
+    def __init__(self, target):
+        self.conn = db.connect(target)
         ran = db.migrate(self.conn)
         if ran:
             log.info("remote migrations applied: %s", ran)
@@ -106,7 +106,8 @@ class HttpsSink:
 def make_sink(cfg):
     mode = cfg.get("sync", "mode", default="https")
     if mode == "direct":
-        return DirectSink(cfg.get("sync", "direct", "url"))
+        from .config import db_target
+        return DirectSink(db_target(cfg))
     h = cfg.get("sync", "https", default={})
     return HttpsSink(h.get("endpoint"), h.get("token"), int(h.get("batch_rows", 2000)), bool(h.get("verify_tls", True)))
 

@@ -1,5 +1,8 @@
 # Deploy checklist — Krystal (cPanel, PHP 8.1+, MariaDB)
 
+> **Current setup: local portal.** The portal runs on your PC and only the database is on Krystal — follow
+> [LOCAL_PORTAL.md](LOCAL_PORTAL.md). This checklist is for the alternative: hosting the site on Krystal.
+
 Order matters: **database and migrations first, then PHP, then the first sync.**
 
 ## One-time setup

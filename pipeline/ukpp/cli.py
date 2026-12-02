@@ -75,6 +75,19 @@ def cmd_probe(args):
         print(f"Open-Meteo: [ok   ] {len(js.get('hourly', {}).get('time', []))} hours")
     except Exception as e:
         print(f"Open-Meteo: [error] {e}")
+    if cfg.get("sync", "mode") == "direct":
+        try:
+            from . import db
+            from .config import db_target
+            conn = db.connect(db_target(cfg))
+            with conn.cursor() as cur:
+                cur.execute("SELECT VERSION()")
+                ver = cur.fetchone()[0]
+            done = sorted(db.applied_versions(conn))
+            conn.close()
+            print(f"Database: [ok   ] MySQL/MariaDB {ver}; migrations applied: {', '.join(done) or 'none (run ukpp-local migrate)'}")
+        except BaseException as e:
+            print(f"Database: [error] {e}")
     if cfg.get("sync", "mode") == "https":
         try:
             from .sync import HttpsSink
@@ -176,7 +189,8 @@ def cmd_sync(args):
 def cmd_migrate(args):
     cfg, _, _ = _ctx(args)
     from . import db
-    conn = db.connect(cfg.get("sync", "direct", "url"))
+    from .config import db_target
+    conn = db.connect(db_target(cfg))
     print("applied:", db.migrate(conn) or "nothing to do")
 
 

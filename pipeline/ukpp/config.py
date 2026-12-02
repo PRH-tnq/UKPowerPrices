@@ -1,7 +1,9 @@
 """Configuration loading. config.toml lives beside this package's parent folder."""
 from __future__ import annotations
 
+import json
 import os
+import socket
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -67,3 +69,39 @@ def load_config(path: str | os.PathLike | None = None) -> Config:
         focus_countries=[c.upper() for c in pr.get("focus_countries", [])],
         baseline_date=date.fromisoformat(pr.get("baseline_date", "1995-01-01")),
     )
+
+
+# ---------------------------------------------------------------------- database target
+def local_settings() -> dict | None:
+    """local.settings.json in the project root (git-ignored): SSH tunnel + database login."""
+    p = PROJECT_DIR / "local.settings.json"
+    if not p.exists():
+        return None
+    try:
+        return json.loads(p.read_text(encoding="utf-8-sig"))   # tolerate a Notepad byte-order mark
+    except json.JSONDecodeError as e:
+        raise SystemExit(f"local.settings.json is not valid JSON: {e}. Use forward slashes in paths.")
+
+
+def db_target(cfg: "Config"):
+    """Where `sync --direct` and `migrate` connect.
+
+    * sync.direct.url set to a real URL  -> use it (e.g. cPanel Remote MySQL)
+    * url empty or "local"               -> the SSH tunnel described in local.settings.json
+    Returns a URL string or a dict of PyMySQL connect() arguments.
+    """
+    url = (cfg.get("sync", "direct", "url", default="") or "").strip()
+    if url and url.lower() != "local" and "USER:PASSWORD" not in url:
+        return url
+    s = local_settings()
+    if not s:
+        raise SystemExit("No database configured: set sync.direct.url in config.toml, or create "
+                         "local.settings.json in the project root (see docs/LOCAL_PORTAL.md).")
+    port = int((s.get("tunnel") or {}).get("local_port", 3307))
+    d = s.get("database") or {}
+    with socket.socket() as sk:
+        sk.settimeout(2)
+        if sk.connect_ex(("127.0.0.1", port)) != 0:
+            raise SystemExit(f"No SSH tunnel on 127.0.0.1:{port}. Open it first:  ukpp-local tunnel up")
+    return {"host": "127.0.0.1", "port": port, "user": d.get("user", ""), "password": d.get("password", ""),
+            "database": d.get("name", "")}

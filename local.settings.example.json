@@ -1,0 +1,25 @@
+{
+  "ssh": {
+    "host": "YOUR-SERVER-HOSTNAME",
+    "port": 722,
+    "user": "YOUR-CPANEL-USERNAME",
+    "key_file": "%USERPROFILE%/.ssh/krystal_ed25519"
+  },
+  "tunnel": {
+    "local_port": 3307,
+    "remote_host": "localhost",
+    "remote_port": 3306
+  },
+  "database": {
+    "name": "YOUR-CPANEL-USERNAME_ukpp",
+    "user": "YOUR-CPANEL-USERNAME_ukpp",
+    "password": "PASTE-THE-DATABASE-USER-PASSWORD"
+  },
+  "portal": {
+    "port": 8088,
+    "php_path": "C:/php/php.exe",
+    "title": "UK Power Prices",
+    "require_login": false,
+    "debug": true
+  }
+}

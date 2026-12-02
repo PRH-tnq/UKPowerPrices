@@ -19,3 +19,6 @@ __pycache__/
 .idea/
 Thumbs.db
 .DS_Store
+
+# local portal: secrets and machine settings
+local.settings.json

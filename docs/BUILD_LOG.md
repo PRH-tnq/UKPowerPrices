@@ -1,5 +1,30 @@
 # Build log
 
+## Local portal (2 Dec 2026)
+
+Decision: the portal runs only on Phil's PC; Krystal holds just the MySQL database, reached through an SSH tunnel
+(Krystal's recommended route for remote database access; works with a changing home IP; encrypted). Nothing on
+Krystal is web-facing. The hosted-site path (HTTPS ingest, DEPLOY_CHECKLIST.md) remains available.
+
+| Added | Purpose |
+|---|---|
+| `local.settings.json` (+ example) | the one place for SSH and database credentials; git-ignored |
+| `site/app/private/config.local.php` | portal config that reads local.settings.json (committed, no secrets) |
+| `tools/local/ukpp.ps1`, `ukpp-local.bat`, `Start Portal.bat` | check, migrate, portal, stop, tunnel up/down/status |
+| `tools/local/dbcheck.php` | database login and contents report used by `check` |
+| pipeline `db_target()` | `sync`, `migrate` and `probe` use the tunnel when `[sync.direct] url = ""` |
+| `run_daily.bat` | opens and closes the tunnel around the daily run |
+
+Verified in the build environment with MariaDB behind an SSH server on port 722 standing in for Krystal: the
+tunnel with the launcher's exact ssh arguments; login with a password full of URL-special characters and a
+settings file saved with a byte-order mark; migrations (twice, idempotent); a full synthetic pipeline run
+syncing 430k rows directly through the tunnel (13 s); the portal served by `php -S` with every API endpoint
+returning data and no PHP warnings; clear messages when the tunnel is closed.
+
+Not verified here: the PowerShell script itself, which couldn't be run in the build environment. Its first real
+run is `ukpp-local check` on the PC. Also unverified: whether Krystal allows SSH port forwarding on Phil's package
+(check reports it if not).
+
 ## Stage 1 — foundation + projects (29 Oct 2026)
 
 ### Decisions

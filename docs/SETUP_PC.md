@@ -23,9 +23,10 @@ notepad config.toml
 
 Set at least:
 
-- `[sync] mode` — `"https"` (recommended; works from a home connection with a changing IP) or `"direct"`.
-- `[sync.https] endpoint` — `https://YOUR-SITE/api.php?r=ingest`
-- `[sync.https] token` — the same 64-character value you put in `ingest_token` on the server.
+- `[sync] mode = "direct"` and `[sync.direct] url = ""` — writes to the Krystal database through the SSH tunnel
+  configured in `local.settings.json` ([LOCAL_PORTAL.md](LOCAL_PORTAL.md)). Open the tunnel first with
+  `..\ukpp-local.bat tunnel up`; `run_daily.bat` does that itself.
+- (Hosted-site setup only: `mode = "https"` with `[sync.https] endpoint` and `token`.)
 - `[api_keys] eia` — optional (free key at eia.gov/opendata); FRED already supplies Brent, WTI and Henry Hub.
 - `[projects] focus_countries` — countries that get their own daily capacity series.
 
@@ -51,7 +52,7 @@ python -m ukpp reserves        :: data\inbox\reserves\*.csv
 python -m ukpp rollup          :: daily capacity and reserves series
 python -m ukpp derive          :: Brent in GBP, SAP in GBP/MWh, clean spark spread
 python -m ukpp correlate       :: writes data\reports\analysis\<run>\top_correlations.csv
-python -m ukpp sync            :: pushes everything that changed to Krystal
+python -m ukpp sync            :: pushes everything that changed to Krystal (tunnel must be open)
 ```
 
 Use `python -m ukpp sync --full` after rebuilding the database on the server.
