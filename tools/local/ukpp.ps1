@@ -110,6 +110,14 @@ function Get-TunnelSpec($s) {
         '-o', 'ExitOnForwardFailure=yes', '-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=3',
         '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=accept-new', '-o', 'IdentitiesOnly=yes',
         $spec.Target)
+    # Extra ssh -o options from local.settings.json, e.g. "MACs=hmac-sha2-512" (fixes "Corrupted MAC on
+    # input" between Windows OpenSSH and some servers). Inserted before the target.
+    $extra = @(Val $ssh 'options' @())
+    if ($extra.Count -gt 0) {
+        $opts = @()
+        foreach ($o in $extra) { if ("$o" -ne '') { $opts += @('-o', "$o") } }
+        $spec.Args = $spec.Args[0..($spec.Args.Count - 2)] + $opts + @($spec.Target)
+    }
     return $spec
 }
 

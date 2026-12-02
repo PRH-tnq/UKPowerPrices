@@ -3,7 +3,8 @@
     "host": "YOUR-SERVER-HOSTNAME",
     "port": 722,
     "user": "YOUR-CPANEL-USERNAME",
-    "key_file": "%USERPROFILE%/.ssh/krystal_ed25519"
+    "key_file": "%USERPROFILE%/.ssh/krystal_ed25519",
+    "options": ["MACs=hmac-sha2-512"]
   },
   "tunnel": {
     "local_port": 3307,

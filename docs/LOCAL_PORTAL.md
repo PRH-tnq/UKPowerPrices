@@ -30,7 +30,8 @@ Krystal **Client Area** → **My Products & Services** → your hosting package 
 SSH on Krystal uses **port 722**.
 
 Find your **server hostname** in cPanel's right-hand **General Information / Server Information** panel, or in
-your Krystal welcome email. Your own domain name usually works as well. Your **SSH username** is your
+your Krystal welcome email. Don't use a domain that goes through Cloudflare (orange cloud): Cloudflare doesn't
+carry SSH. The server's **Shared IP Address** in the same panel always works. Your **SSH username** is your
 **cPanel username**.
 
 ## 3. Create an SSH key and authorise it in cPanel
@@ -59,7 +60,7 @@ In cPanel, go to **Security → SSH Access → Manage SSH Keys → Import Key**:
 Test it (type `yes` the first time when asked to trust the server):
 
 ```powershell
-ssh -p 722 -i "$env:USERPROFILE\.ssh\krystal_ed25519" CPANELUSER@YOUR-SERVER-HOSTNAME
+ssh -m hmac-sha2-512 -p 722 -i "$env:USERPROFILE\.ssh\krystal_ed25519" CPANELUSER@SERVER-IP-OR-HOSTNAME
 ```
 
 You should land at a shell prompt. Type `exit`.
@@ -101,6 +102,8 @@ Each line should say `[ok]`. Failures come with the fix. The commonest ones:
 
 | Message | Fix |
 |---|---|
+| `Corrupted MAC on input` | Keep `"options": ["MACs=hmac-sha2-512"]` under `ssh` in local.settings.json (Windows OpenSSH quirk); add `-m hmac-sha2-512` when testing ssh by hand |
+| `Shell access is not enabled on your account!` | SSH is off for the package: Krystal Client Area → My Products & Services → Enable SSH (or ask support) |
 | `Permission denied (publickey)` | Key not authorised in cPanel (step 3), or wrong `ssh.user` |
 | `timed out` / `Connection refused` on SSH | SSH not enabled (step 2), wrong `ssh.host`, or port 722 blocked by your network |
 | `Access denied for user '...'@'127.0.0.1'` | If the password is right: cPanel → **Remote Database Access** → add `127.0.0.1` |
