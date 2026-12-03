@@ -101,7 +101,8 @@ App.register({
       const units = [...new Set(d.series.map((s) => (state.transform === "level" ? s.unit : state.transform)))];
       const axisFor = (s) => (units.indexOf(state.transform === "level" ? s.unit : state.transform) === 0 ? "y" : "y2");
       const datasets = d.series.map((s, i) => ({
-        label: s.name, data: s.points.map(([x, y]) => ({ x, y })), yAxisID: axisFor(s),
+        // numeric timestamps: the decimation plugin (needed for long daily series) cannot use date strings
+        label: s.name, data: s.points.map(([x, y]) => ({ x: Date.parse(x + "T00:00:00Z"), y })), yAxisID: axisFor(s),
         borderColor: App.PALETTE[state.ids.indexOf(s.id) % App.PALETTE.length], backgroundColor: App.PALETTE[state.ids.indexOf(s.id) % App.PALETTE.length],
         borderWidth: s.points.length > 3000 ? 1 : 1.6, pointRadius: s.points.length < 60 ? 2 : 0, stepped: s.fill === "ffill" ? "before" : false,
       }));
