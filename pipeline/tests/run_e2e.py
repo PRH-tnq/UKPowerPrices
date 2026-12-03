@@ -159,6 +159,14 @@ def check(w: Path):
     print(f"decoy significant tests in diff/anom: {len(sig_decoy)} of {len(decoy_diff)} "
           f"(max |r| {decoy_diff['pearson_r'].abs().max():.3f})")
     assert len(sig_decoy) <= max(1, int(0.05 * len(decoy_diff))), "decoy should not be significant after FDR"
+    # project loaders: GOGET reserves must use remaining reserves, not in-place volumes
+    pj = pd.read_parquet(w / "lake" / "projects" / "project.parquet")
+    g = pj[pj["_src"] == "GEM_GOGET"]
+    oil = pd.to_numeric(g["reserves_oil_mmbbl"], errors="coerce")
+    print(f"GOGET fields {len(g)}, with oil reserves {int(oil.notna().sum())}, max {oil.max():.0f} mmbbl")
+    assert len(g) == 600, "only the field-level main sheet should load (600 fields)"
+    assert oil.notna().sum() > 0 and oil.max() <= 2000, "in-place volumes must be excluded"
+    assert not pj["source_record_id"].astype(str).str.contains("IMO").any()
     print("VALIDATION PASSED")
 
 

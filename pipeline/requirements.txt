@@ -8,4 +8,6 @@ openpyxl>=3.0
 PyMySQL>=1.0
 SQLAlchemy>=1.4
 pyproj>=3.4
+xlrd>=2.0            # EIA-860 editions 2000-2010 (.xls)
+dbfread>=2.0         # EIA-860 editions 2001-2003 (.dbf)
 tomli>=2.0; python_version < "3.11"

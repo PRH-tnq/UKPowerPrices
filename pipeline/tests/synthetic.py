@@ -314,9 +314,27 @@ def write_inbox(inbox):
                    "Quantity (converted)": float(rng.integers(50, 2000)), "Units (converted)": "million bbl", "Data year": 2023})
         pr.append({"Unit ID": uid, "Production/reserves": "reserves", "Fuel description": "natural gas",
                    "Quantity (converted)": float(rng.integers(1000, 90000)), "Units (converted)": "million m³", "Data year": 2023})
-    with pd.ExcelWriter(inbox / "gem" / "Global-Oil-and-Gas-Extraction-Tracker-Feb-2026.xlsx") as xw:
-        pd.DataFrame(main).to_excel(xw, sheet_name="Main data", index=False)
-        pd.DataFrame(pr).to_excel(xw, sheet_name="Production & reserves", index=False)
+    # real GOGET layout: field-level main + field-level reserves (classification, fuel description)
+    for r in main:
+        r["Onshore/Offshore"] = r.pop("Location (onshore/offshore)")
+    resv = []
+    for r in pr:
+        cls = "remaining reserves"
+        resv.append({"Unit ID": r["Unit ID"], "Unit Name": "x", "Country/Area": "x",
+                     "Fuel description": "oil" if r["Fuel description"] == "crude oil" else "gas",
+                     "Reserves classification": cls, "Quantity": r["Quantity (converted)"],
+                     "Units": r["Units (converted)"], "Quantity (converted)": r["Quantity (converted)"],
+                     "Units (converted)": r["Units (converted)"], "Data Year": r["Data year"]})
+        # an in-place volume that must be ignored
+        resv.append(dict(resv[-1], **{"Reserves classification": "original oil in place",
+                                      "Quantity (converted)": r["Quantity (converted)"] * 10}))
+    with pd.ExcelWriter(inbox / "gem" / "Global-Oil-and-Gas-Extraction-Tracker-March-2026.xlsx") as xw:
+        pd.DataFrame({"About": ["test"]}).to_excel(xw, sheet_name="About", index=False)
+        pd.DataFrame(main).to_excel(xw, sheet_name="Field-level main data", index=False)
+        pd.DataFrame(resv).to_excel(xw, sheet_name="Field-level reserves data", index=False)
+        pd.DataFrame(main).to_excel(xw, sheet_name="Project-level main data", index=False)   # must be ignored
+    # a non-project GEM file that must be skipped without being opened
+    (inbox / "gem" / "GEM LNG Carrier Tracker - June 2026 release.xlsx").write_bytes(b"not really excel")
 
     # reserves CSV
     (inbox / "reserves").mkdir(parents=True, exist_ok=True)

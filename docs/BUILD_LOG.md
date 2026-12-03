@@ -1,5 +1,41 @@
 # Build log
 
+## Project loaders checked against the real files (2 Dec 2026)
+
+Phil downloaded 26 years of EIA-860, 30 GEM workbooks and the REPD. Every loader was run on those files in the build
+environment, and the results were checked against published totals.
+
+**EIA-860, rebuilt as a multi-year loader.** It reads 2000–2025 in six layouts (xls, dBase, xlsx; abbreviated and
+spelled-out columns; separate or combined existing/proposed/retired lists). The 2025 edition is authoritative for
+current status. Earlier editions give first-mention, construction-start and cancellation years plus planned-date
+slippage. It reconciles with the 2025 edition itself (27,917 operable units, 1,376.6 GW).
+- Spot checks: Vogtle 3 online Jul 2023; Ivanpah first proposed 2008, construction 2010, online Dec 2013; Vineyard
+  Wind 1 first proposed 2019, construction 2023, planned Apr 2026.
+- Fixed during testing: generator IDs written differently across editions ("100" vs "0100") are normalised, except at
+  3 plants where that would merge units. The 2000 edition reports capacity in kW, detected and converted.
+- Not in Phil's download: the 2006 existing-generators file (GenY06). That year is skipped for operating units.
+
+**GEM, rewritten to the real layouts.**
+- Files are recognised by name before opening; non-project trackers and LNG carriers are skipped.
+- Integrated Power is skipped when the individual trackers are present (it repeats them).
+- Extraction: field-level sheet only (the six sheets would otherwise double-count).
+- Oil & Gas Plant: the speculative "IRP Units" sheet is excluded.
+- LNG: per-unit IDs and capacity in mtpa. Pipelines: bcm/y and boe/d.
+- Nuclear: exact construction, grid-connection and commercial-operation dates.
+- Fixed: a start year now counts as an actual commissioning date only for built assets. Cancelled and shelved projects
+  had been adding 175 GW to world coal and kept GB coal at 8.4 GW after Ratcliffe closed.
+- Fixed: reserves use comparable classes only (2,308 → 892 bn bbl).
+
+**Totals now versus published figures:** GB offshore wind 16.0 GW, onshore 15.5, batteries 5.8; GB coal 35.9 GW (1995)
+→ 0 (2024); USA utility solar 154 GW, gas 582 GW; world wind 1,139 GW, coal 2,267 GW, pumped hydro 199 GW, LNG export
+527 mtpa.
+
+**Performance at full volume** (263k projects, 454k milestones, 1.7M attributes, about 650 MB in MySQL):
+- Projects queries joined `source`, which made MariaDB scan every project. The join was removed and migration 004
+  adds composite indexes. Filtered search went from 7 s to under 0.6 s.
+- Summary, facets and pipeline results are cached in `app_setting` until the next sync (`Cache.php`): about 8 s on the
+  first view after a sync, then 0.05 s.
+
 ## Source change: FRED replaced (2 Dec 2026)
 
 First live `probe` on the PC: every Elexon endpoint answered and matched the parsers, but FRED accepted

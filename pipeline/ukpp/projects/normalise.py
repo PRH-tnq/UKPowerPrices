@@ -37,6 +37,7 @@ TECH = {
 STATUS_MAP = [
     # (regex on lower-cased raw status, canonical) — ORDER MATTERS: first match wins.
     (r"pre-?construction|awaiting construction", "permitted"),
+    (r"^revised|superseded", "cancelled"),          # REPD: replaced by a resubmitted application
     (r"^(operat|commission|in operation|online|producing|active|existing)", "operating"),
     (r"(under construction|construction|^installing)", "construction"),
     (r"(\bfid\b|final investment)", "fid"),
@@ -46,7 +47,7 @@ STATUS_MAP = [
     (r"(mothball|idle|shut.?in)", "mothballed"),
     (r"(consented|permitted|approved|granted|^permit)", "permitted"),
     (r"(pre-?permit|application submitted|in planning|scoping|appeal lodged|awaiting decision|planning)", "pre_permit"),
-    (r"(announc|proposed|concept|discovered|development|prospective)", "announced"),
+    (r"(announc|proposed|concept|discovered|development|prospective|exploration)", "announced"),
 ]
 
 
@@ -167,6 +168,12 @@ def parse_date(v, dayfirst=True):
     m = re.fullmatch(r"(\d{4})\s*[-–]\s*(\d{4})", s)   # ranges like 2027-2028 -> start year, estimate
     if m:
         return date(int(m.group(1)), 7, 1), "year"
+    m = re.match(r"^(\d{4})-(\d{1,2})-(\d{1,2})", s)
+    if m:                                        # ISO: year first, never day-first
+        try:
+            return date(int(m.group(1)), int(m.group(2)), int(m.group(3))), "day"
+        except ValueError:
+            return None, None
     try:
         ts = pd.to_datetime(s, dayfirst=dayfirst, errors="raise")
         return ts.date(), "day"

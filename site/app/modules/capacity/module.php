@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 
+use Ukpp\Cache;
 use Ukpp\Db;
 use Ukpp\Http;
 use Ukpp\HttpError;
@@ -66,6 +67,7 @@ return [
         // Live pipeline from the project table with the same source precedence as the rollups.
         'pipeline' => static function (): array {
             $region = Http::str('region', 'GLOBAL', 48);
+            return Cache::remember('capacity.pipeline|' . $region, static function () use ($region): array {
             $w = ['pr.capacity_mw IS NOT NULL'];
             $p = [];
             if ($region !== 'GLOBAL') {
@@ -74,10 +76,14 @@ return [
                 $w[] = "$col = ?";
                 $p[] = $region;
             }
-            $rows = Db::all('SELECT pr.country_iso3, src.code AS src, pr.technology, pr.status, COUNT(*) n, SUM(pr.capacity_mw) mw
-                             FROM project pr JOIN source src ON src.id = pr.primary_source_id
+            $codes = [];
+            foreach (Db::all('SELECT id, code FROM source') as $r) $codes[(int)$r['id']] = $r['code'];
+            $rows = Db::all('SELECT pr.country_iso3, pr.primary_source_id, pr.technology, pr.status, COUNT(*) n, SUM(pr.capacity_mw) mw
+                             FROM project pr
                              WHERE ' . implode(' AND ', $w) . '
-                             GROUP BY pr.country_iso3, src.code, pr.technology, pr.status', $p);
+                             GROUP BY pr.country_iso3, pr.primary_source_id, pr.technology, pr.status', $p);
+            foreach ($rows as &$r) $r['src'] = $codes[(int)$r['primary_source_id']] ?? '?';
+            unset($r);
             // keep only the preferred source per (country, tech group)
             $best = [];
             foreach ($rows as $r) {
@@ -98,6 +104,7 @@ return [
                 }
             }
             return ['region' => $region, 'rows' => $out];
+            });
         },
     ],
 ];

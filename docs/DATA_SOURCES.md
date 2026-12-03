@@ -22,11 +22,19 @@ forms; the first that answers is remembered.
 | Folder | What | Where | Load with |
 |---|---|---|---|
 | `inbox/repd/` | UK Renewable Energy Planning Database (CSV or XLSX, quarterly). Planning submitted / granted / refused / appeal, construction, operational dates; CfD/RO/FiT; turbine data | gov.uk → "Renewable Energy Planning Database quarterly extract" | `load-projects` |
-| `inbox/gem/` | Global Energy Monitor trackers (XLSX). Keep the tracker name in the filename. Recommended: Solar, Wind, Hydropower, Bioenergy, Geothermal, Nuclear, Coal Plant, Oil and Gas Plant, Oil and Gas Extraction, Gas Infrastructure (LNG terminals, pipelines). Optionally Integrated Power Tracker | globalenergymonitor.org → each tracker → *Download Data* (short form) | `load-projects` |
-| `inbox/eia860/` | US EIA-860 annual zip (generators, storage, plants) | eia.gov/electricity/data/eia860 | `load-projects` |
+| `inbox/gem/` | Global Energy Monitor trackers (XLSX), recognised by filename. Other GEM downloads in the folder (steel, cement, chemicals, coal mines, LNG carriers, finance, ownership, methane) are skipped without being opened; Integrated Power is skipped when the individual power trackers are present. Recommended: Solar, Wind, Hydropower, Bioenergy, Geothermal, Nuclear, Coal Plant, Oil and Gas Plant, Oil and Gas Extraction, Gas Infrastructure (LNG terminals, pipelines). Optionally Integrated Power Tracker | globalenergymonitor.org → each tracker → *Download Data* (short form) | `load-projects` |
+| `inbox/eia860/` | US EIA-860, **as many years as you like** (zips or extracted files, 2000 onward). All six layouts are read: 2000 xls, 2001–03 dBase, 2004–08 GenY/PRGenY, 2009–10 multi-sheet xls, 2011–12 xlsx, 2013+ `3_1_Generator`. The latest edition sets each unit's current status and capacity; earlier editions add **first mention** (first year listed as proposed), **construction start** (first year under construction) and **cancellations**. Other files in the folder (owner, utility, environmental, layout, pre-2000 surveys) are ignored. | eia.gov/electricity/data/eia860 | `load-projects` |
 | `inbox/ons/` | ONS "System Average Price (SAP) of gas" workbook | ons.gov.uk dataset page | `import-files` |
 | `inbox/manual/` | Any daily series as CSV, described in `config.toml` `[[manual_series]]` — e.g. full SAP history (National Gas Data Portal → Customisable downloads), UK ETS / EU ETS prices (e.g. Ember carbon price viewer, ICE settlement CSVs if licensed), TTF, Ofgem price cap history | — | `import-files` |
 | `inbox/reserves/` | Country proved reserves: `country,year,oil_bn_bbl,gas_tcm,source` (see `_template.csv`). Energy Institute Statistical Review (country data to 2020), OPEC ASB, EIA International | — | `reserves` |
+
+### Oil and gas field reserves (GOGET)
+
+GEM publishes several reserve definitions per field. The loader takes the latest year and the most
+comparable class available: remaining reserves → 2P → proved → 1P → reserves → A+B1+C1. It excludes in-place
+volumes, EUR/ultimate recovery and resource estimates, and sums oil, condensate and NGL within the chosen class. GEM
+covers about half of world proved oil reserves at field level, so the `RES.OP.*` / `RES.FID.*` series measure
+reserves in tracked fields. Use the country file in `inbox/reserves` for national totals.
 
 ### Source precedence (avoiding double counting)
 

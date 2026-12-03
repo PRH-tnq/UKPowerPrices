@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 
+use Ukpp\Cache;
 use Ukpp\Db;
 use Ukpp\Http;
 use Ukpp\HttpError;
@@ -35,7 +36,7 @@ $filters = static function () use ($milestones): array {
         array_push($p, ...$vals);
     }
     if ($src = Http::str('source')) {
-        $w[] = 'src.code = ?';
+        $w[] = 'pr.primary_source_id = (SELECT id FROM source WHERE code = ?)';
         $p[] = $src;
     }
     if (($min = Http::float('min_mw')) !== null) { $w[] = 'pr.capacity_mw >= ?'; $p[] = $min; }
@@ -71,6 +72,16 @@ $datesFor = static function (array $ids): array {
     return $out;
 };
 
+/** Source codes by id: joined in PHP, because joining `source` in SQL made MariaDB scan every project. */
+$sourceCodes = static function (): array {
+    static $map = null;
+    if ($map === null) {
+        $map = [];
+        foreach (Db::all('SELECT id, code FROM source') as $r) $map[(int)$r['id']] = $r['code'];
+    }
+    return $map;
+};
+
 $sorts = [
     'capacity' => 'pr.capacity_mw IS NULL, pr.capacity_mw DESC',
     'name' => 'pr.name ASC',
@@ -86,20 +97,22 @@ return [
     'icon' => 'grid',
     'script' => 'projects.js',
     'api' => [
-        'search' => static function () use ($filters, $datesFor, $sorts): array {
+        'search' => static function () use ($filters, $datesFor, $sorts, $sourceCodes): array {
             [$w, $p] = $filters();
             $page = Http::int('page', 1, 1, 100000);
             $per = Http::int('per_page', 50, 10, 200);
             $sort = $sorts[Http::str('sort', 'capacity')] ?? $sorts['capacity'];
-            $from = 'FROM project pr JOIN source src ON src.id = pr.primary_source_id';
+            $from = 'FROM project pr';
             $total = (int)Db::val("SELECT COUNT(*) $from WHERE $w", $p);
             $rows = Db::all("SELECT pr.id, pr.uid, pr.name, pr.phase_name, pr.sector, pr.technology, pr.status,
                                     pr.country_iso3, pr.region_code, pr.capacity_value, pr.capacity_unit, pr.capacity_mw,
                                     pr.storage_mwh, pr.reserves_oil_mmbbl, pr.reserves_gas_bcm, pr.operator,
-                                    pr.revenue_model, src.code AS source_code
+                                    pr.revenue_model, pr.primary_source_id
                              $from WHERE $w ORDER BY $sort LIMIT $per OFFSET " . (($page - 1) * $per), $p);
             $dates = $datesFor(array_map(static fn($r) => $r['id'], $rows));
+            $codes = $sourceCodes();
             foreach ($rows as &$r) {
+                $r['source_code'] = $codes[(int)$r['primary_source_id']] ?? '?';
                 $r['id'] = (string)$r['id'];          // BIGINT: keep exact in JavaScript
                 $r['dates'] = $dates[$r['id']] ?? new stdClass();
             }
@@ -108,18 +121,23 @@ return [
 
         'summary' => static function () use ($filters): array {
             [$w, $p] = $filters();
-            $from = 'FROM project pr JOIN source src ON src.id = pr.primary_source_id';
+            return Cache::remember('projects.summary|' . $w . '|' . json_encode($p), static function () use ($w, $p): array {
+            $from = 'FROM project pr';
             $byStatus = Db::all("SELECT pr.status, COUNT(*) n, SUM(pr.capacity_mw) mw $from WHERE $w GROUP BY pr.status", $p);
             $byTech = Db::all("SELECT pr.technology, COUNT(*) n, SUM(pr.capacity_mw) mw $from WHERE $w
                                GROUP BY pr.technology ORDER BY mw DESC", $p);
-            $years = [];
-            foreach (['commissioned', 'fid', 'construction_start', 'first_mention'] as $ms) {
-                $years[$ms] = Db::all("SELECT YEAR(m.event_date) y, COUNT(*) n, SUM(pr.capacity_mw) mw
-                                       $from JOIN project_milestone m ON m.project_id = pr.id
-                                       WHERE $w AND m.milestone = '$ms' AND m.is_estimate = 0
-                                       GROUP BY y ORDER BY y", $p);
+            // one pass over the milestone index for all four lifecycle events
+            $rows = Db::all("SELECT m.milestone, YEAR(m.event_date) y, COUNT(*) n, SUM(pr.capacity_mw) mw
+                             FROM project_milestone m JOIN project pr ON pr.id = m.project_id
+                             WHERE m.milestone IN ('commissioned','fid','construction_start','first_mention')
+                               AND m.is_estimate = 0 AND $w
+                             GROUP BY m.milestone, y ORDER BY y", $p);
+            $years = ['commissioned' => [], 'fid' => [], 'construction_start' => [], 'first_mention' => []];
+            foreach ($rows as $r) {
+                $years[$r['milestone']][] = ['y' => $r['y'], 'n' => $r['n'], 'mw' => $r['mw']];
             }
             return ['by_status' => $byStatus, 'by_tech' => $byTech, 'by_year' => $years];
+            });
         },
 
         'get' => static function () use ($datesFor): array {
@@ -144,7 +162,7 @@ return [
         },
 
         'facets' => static function (): array {
-            return [
+            return Cache::remember('projects.facets', static fn(): array => [
                 'sector' => Db::all('SELECT sector v, COUNT(*) n FROM project GROUP BY sector ORDER BY n DESC'),
                 'technology' => Db::all('SELECT technology v, COUNT(*) n FROM project GROUP BY technology ORDER BY n DESC'),
                 'status' => Db::all('SELECT status v, COUNT(*) n FROM project GROUP BY status ORDER BY n DESC'),
@@ -155,7 +173,7 @@ return [
                                       WHERE p.country_iso3 IS NOT NULL GROUP BY p.country_iso3, r.name ORDER BY n DESC LIMIT 250'),
                 'source' => Db::all('SELECT s.code v, s.name label, COUNT(*) n FROM project p JOIN source s ON s.id = p.primary_source_id
                                      GROUP BY s.code, s.name ORDER BY n DESC'),
-            ];
+            ]);
         },
     ],
 ];
