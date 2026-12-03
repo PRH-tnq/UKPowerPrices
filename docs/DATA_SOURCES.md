@@ -17,6 +17,7 @@ Automatic sources are fetched by `python -m ukpp fetch`. File sources are downlo
 | ENTSO-E Transparency Platform (free token, optional) | Day-ahead power prices: France, Netherlands, Belgium, Germany, Norway (NO2), Denmark (DK1), Ireland (SEM) | 2015 → (Ireland 2018 →) | ENTSO-E terms, attribution |
 | GIE AGSI+ (free key, optional) | Gas storage fullness, stock and net withdrawal: EU, Germany, Netherlands, GB | 2011 → | GIE terms, attribution |
 | News (see FORECAST.md) | OilForecast archive (2010 →), UK energy RSS feeds, NYT Article Search backfill; labelled for GB power impact by Claude | 2010 → | Headlines and links only; articles remain the publishers' copyright |
+| ONS (no key) | UK consumer prices index D7BT (CPI, 2015=100), monthly. Puts forecasts quoted in different years' money on one basis (see OUTLOOK.md) | 1988 → | OGL v3 |
 | FRED (fallback only) | Brent, WTI, Henry Hub when no EIA key is set. From some networks FRED never answers; the pipeline gives up after one 30-second attempt | — | Public domain |
 
 Run `python -m ukpp probe` to confirm each endpoint. For ENTSO-E and AGSI+, put the free key in `config.toml`
@@ -36,6 +37,13 @@ forms; the first that answers is remembered.
 | `inbox/ons/` | ONS "System Average Price (SAP) of gas" workbook: daily GB gas price from Jan 2018, published in p/kWh and converted to p/therm on import (the £/MWh version is made by `derive`). National Gas's Data Item Explorer has the same series further back (not yet wired in) | ons.gov.uk dataset page | `import-files` |
 | `inbox/manual/` | Any daily series as CSV, described in `config.toml` `[[manual_series]]` — e.g. full SAP history (National Gas Data Portal → Customisable downloads), UK ETS / EU ETS prices (e.g. Ember carbon price viewer, ICE settlement CSVs if licensed), TTF, Ofgem price cap history | — | `import-files` |
 | `inbox/reserves/` | Country proved reserves: `country,year,oil_bn_bbl,gas_tcm,source` (see `_template.csv`). Energy Institute Statistical Review (country data to 2020), OPEC ASB, EIA International | — | `reserves` |
+
+### Other organisations' forecasts and the PESTEL model (read in place, not from the inbox)
+
+| Where (config `[outlook]`) | What | Load with |
+|---|---|---|
+| `pestel_workbook` | Your PESTEL workbook (`Combined PESTEL.xlsx` layout): 60 factors with yearly impacts and weights, Cost Attribution, Model 1 and Model 2 | `outlook` |
+| `third_party_dir` | Consultants' and market forecasts, recognised by content: Aurora *GBR Power Renewables Market Forecast*, Cornwall Insight *GB Power Curve Databook* (.xlsm), Bloomberg *EnergyForwards*, or any other provider as a CSV in the template layout. Every edition is kept. **Licensed to you; stored under `data/` only and shown only in the signed-in portal** | `outlook` |
 
 ### Oil and gas field reserves (GOGET)
 

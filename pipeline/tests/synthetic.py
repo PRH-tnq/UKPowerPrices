@@ -92,6 +92,14 @@ class SynthHttp:
             return self._temp(params)
         if "archive-api.open-meteo" in url:
             return self._meteo(params)
+        if "ons.gov.uk" in url and "d7bt" in url:
+            # ONS CPI: 2.5% a year from 100 in Jan 2015, to last month
+            months, v, d = [], 100.0, pd.Timestamp("2015-01-01")
+            while d < pd.Timestamp.today().normalize() - pd.DateOffset(months=1):
+                months.append({"date": f"{d.year} {d.strftime('%b').upper()}", "value": f"{v:.1f}"})
+                v *= 1.025 ** (1 / 12)
+                d += pd.DateOffset(months=1)
+            return {"years": [], "quarters": [], "months": months}
         raise RuntimeError(f"SynthHttp: unmocked {url}")
 
     def post_json(self, url, body, timeout=120, headers=None):

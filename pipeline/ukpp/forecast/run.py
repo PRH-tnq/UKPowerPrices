@@ -80,14 +80,32 @@ def run(cfg, lake, end: date | None = None, demand_growth: float | None = None) 
     bt = F.backtest(mdf)
     months = pd.date_range(t0.to_period("M").to_timestamp(), end.to_period("M").to_timestamp(), freq="MS")
     wk = _weekday_factor(panel)
+    # PESTEL adjustment (ukpp pestel): annual GBP/MWh change from the model, and the extra band, by month
+    pe_adj = pe_up = pe_dn = pd.Series(0.0, index=months)
+    pe_meta = {}
+    if cfg.get("forecast", "pestel", default=True):
+        from ..pestel.engine import latest_totals
+        tot, pe_meta = latest_totals(lake)
+        if tot is not None and len(tot):
+            mid = pd.to_datetime([f"{int(y)}-07-01" for y in tot["year"]])
+            def monthly(col):
+                s = pd.Series(tot[col].values, index=mid)
+                return s.reindex(s.index.union(months)).interpolate(method="time").ffill().bfill().reindex(months)
+            pe_adj, pe_up, pe_dn = monthly("adj"), monthly("band_up"), monthly("band_down")
+    scenarios = dict(F.SCENARIOS)
+    scenarios["model_only"] = dict(F.SCENARIOS["central"], pestel=False)
     points, drivers, cap_notes = [], [], {}
-    for name, sc in F.SCENARIOS.items():
+    for name, sc in scenarios.items():
         caps, notes = PB.capacity_paths(lake, months, sc["build"])
         cap_notes[name] = notes
         lc = F.lowcarbon_path(mdf, caps, months, g)
         sims, gas = F.simulate(model, months, lc, gas_anchor=sc["gas_anchor"])
         mq = {q: pd.Series(np.percentile(sims, p, axis=0), index=months) for q, p in (("p10", 10), ("p50", 50), ("p90", 90))}
+        use_pe = sc.get("pestel", True) and bool(pe_meta)
+        adj = (pe_adj.clip(-0.35 * mq["p50"], 0.35 * mq["p50"]) if use_pe else pe_adj * 0)
+        up, dn = (pe_up, pe_dn) if use_pe else (pe_up * 0, pe_dn * 0)
         drivers.append(pd.DataFrame({"scenario": name, "month": months.date,
+                                     "pestel_adj": adj.values, "pestel_up": up.values, "pestel_down": dn.values,
                                      "price_p10": mq["p10"].values, "price_p50": mq["p50"].values, "price_p90": mq["p90"].values,
                                      "gas_p10": np.percentile(gas, 10, axis=0), "gas_p50": np.percentile(gas, 50, axis=0),
                                      "gas_p90": np.percentile(gas, 90, axis=0), "lowcarbon": lc.values,
@@ -96,6 +114,11 @@ def run(cfg, lake, end: date | None = None, demand_growth: float | None = None) 
         month_of = days.to_period("M").to_timestamp()
         fac = wk.reindex(days.dayofweek).values
         long_q = {q: mq[q].reindex(month_of).values * fac for q in mq}
+        # PESTEL on the long-term part: shift the centre, widen the band in quadrature
+        a, u, d = (x.reindex(month_of).values for x in (adj, up, dn))
+        c50 = long_q["p50"] + a
+        long_q = {"p50": c50, "p90": c50 + np.sqrt((long_q["p90"] - long_q["p50"]) ** 2 + u ** 2),
+                  "p10": c50 - np.sqrt((long_q["p50"] - long_q["p10"]) ** 2 + d ** 2)}
         w = _blend_weight(h)
         pt = pd.DataFrame({"scenario": name, "target_date": days.date, "horizon_days": h, "w_short": w.round(3)})
         for q in ("p10", "p50", "p90"):
@@ -121,7 +144,7 @@ def run(cfg, lake, end: date | None = None, demand_growth: float | None = None) 
         out_dir / "forecast_skill.parquet", index=False)
     dr = pd.concat(drivers, ignore_index=True).assign(run_id=rid).round(4)
     dr.to_parquet(out_dir / "forecast_driver.parquet", index=False)
-    for name in F.SCENARIOS:
+    for name in scenarios:
         fp[fp["scenario"] == name].drop(columns=["run_id"]).to_csv(out_dir / f"forecast_{name}.csv", index=False)
 
     c = fp[fp["scenario"] == "central"].set_index("target_date")
@@ -142,7 +165,15 @@ def run(cfg, lake, end: date | None = None, demand_growth: float | None = None) 
                                for k, v in model.items() if k in ("params", "r2", "n", "phi_e", "sd_e", "phi_g", "sd_g",
                                                                   "gas_long_run", "last_gas", "sample")},
               "lowcarbon_ceiling": F.lowcarbon_cap(mdf), "scenarios": F.SCENARIOS,
-              "capacity_assumptions": cap_notes.get("central", {})}
+              # per-calendar-month output per MW (wind/solar/nuclear, capacity in MW) and demand, plus the month the
+              # demand growth counts from: lets the portal explain each month's bump
+              "lc_profiles": {k: [None if pd.isna(x) else round(float(x), 6) for x in v.values]
+                              for k, v in F.lowcarbon_profiles(mdf).items()},
+              "lc_profiles_start": str(months[0].date()),
+              "capacity_assumptions": cap_notes.get("central", {}),
+              "pestel": {"included": bool(pe_meta), "run_uid": pe_meta.get("run_uid"), "summary": pe_meta.get("summary"),
+                         "as_of": pe_meta.get("as_of"), "cap_share": 0.35,
+                         "note": "added to the long-term model from day 45 (fully from day 90); model_only = without it"}}
     meta = {"id": rid, "run_uid": uid, "kind": "forecast", "target_series_id": series_id(S.TARGET),
             "params_json": json.dumps(_clean(params), default=str, allow_nan=False),
             "started_at": started.strftime("%Y-%m-%d %H:%M:%S"),

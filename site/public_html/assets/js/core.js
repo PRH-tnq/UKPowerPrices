@@ -302,6 +302,33 @@
     return box;
   }
 
+  // ------------------------------------------------------------------ "Save snapshot" button
+  // Saves the whole model output as it stands (forecast, PESTEL, synthesis, CPI) under a label; see Snapshots page.
+  function snapshotButton(onSaved) {
+    const btn = h("button", { class: "btn small", type: "button", title: "Save the whole model output as it stands now, to reopen later on the Snapshots page" }, "Save snapshot");
+    const msg = h("span", { class: "muted tiny", role: "status", "aria-live": "polite" });
+    const input = h("input", { type: "text", placeholder: "Label (optional)", maxlength: 120, class: "snap-label" });
+    const save = h("button", { class: "btn small primary", type: "button" }, "Save");
+    const cancel = h("button", { class: "btn small", type: "button" }, "Cancel");
+    const form = h("span", { class: "snap-form", hidden: true }, input, save, cancel);
+    btn.addEventListener("click", () => { form.hidden = false; btn.hidden = true; input.focus(); });
+    cancel.addEventListener("click", () => { form.hidden = true; btn.hidden = false; });
+    const go_ = async () => {
+      save.disabled = true;
+      msg.textContent = "Saving…";
+      try {
+        const r = await apiPost("snapshots.save", { label: input.value });
+        msg.textContent = `Saved "${r.label}" (${fmt.num(r.bytes / 1024, 0)} KB).`;
+        form.hidden = true; btn.hidden = false; input.value = "";
+        if (onSaved) onSaved(r);
+      } catch (e) { msg.textContent = e.message; }
+      save.disabled = false;
+    };
+    save.addEventListener("click", go_);
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") go_(); });
+    return h("span", { class: "snap-box" }, btn, form, msg);
+  }
+
   async function apiPost(route, body) {
     const res = await fetch("api.php?r=" + encodeURIComponent(route), { method: "POST", credentials: "same-origin",
       headers: { Accept: "application/json", "Content-Type": "application/json", "X-UKPP-Action": route.split(".")[0] },
@@ -312,11 +339,74 @@
     return js.data;
   }
 
+  // ------------------------------------------------------------------ real / nominal money
+  // The models work in real GBP of one year (ref_year, the year of the latest forecast). Nominal = money of the day:
+  // real x CPI(month) / CPI average(ref_year). Actual prices are nominal; in real mode they are deflated to ref_year.
+  // CPI is ONS D7BT by month, extended at the assumed rate (outlook.future_inflation, 2%) after the last month.
+  // The choice is remembered in this browser and applies on every page.
+  const money = (() => {
+    const KEY = "ukpp.money";
+    let mode = "real";
+    try { mode = localStorage.getItem(KEY) === "nominal" ? "nominal" : "real"; } catch (e) { /* storage blocked */ }
+    let data = null, promise = null;
+    const idx = new Map();
+    function load() {
+      if (!promise) promise = api("forecast.cpi").then((d) => { data = d; for (const [m, v] of d.cpi) idx.set(m, v); return d; })
+        .catch(() => { data = { ref_year: new Date().getUTCFullYear(), future_inflation: 0.02, cpi: [] }; return data; });
+      return promise;
+    }
+    const ym = (d) => String(d).slice(0, 7);
+    function level(month) {                                   // CPI of "YYYY-MM"
+      if (idx.has(month)) return idx.get(month);
+      const g = (data && data.future_inflation) || 0.02;
+      const keys = [...idx.keys()];
+      const [y, m] = month.split("-").map(Number);
+      if (!keys.length) return Math.pow(1 + g, (y - 2025) + (m - 1) / 12);
+      const ref = month > keys[keys.length - 1] ? keys[keys.length - 1] : keys[0];
+      const [ry, rm] = ref.split("-").map(Number);
+      return idx.get(ref) * Math.pow(1 + g, ((y - ry) * 12 + (m - rm)) / 12);
+    }
+    const yearLevel = (y) => { let t = 0; for (let m = 1; m <= 12; m++) t += level(`${y}-${String(m).padStart(2, "0")}`); return t / 12; };
+    const refYear = () => (data ? data.ref_year : new Date().getUTCFullYear());
+    return {
+      load, level, yearLevel, refYear,
+      get mode() { return mode; },
+      set(m) { mode = m === "nominal" ? "nominal" : "real"; try { localStorage.setItem(KEY, mode); } catch (e) { /* ignore */ } },
+      /** a model value (real, ref-year money) dated `date` -> the chosen basis */
+      fromReal(v, date, ref) {
+        if (v === null || v === undefined || mode === "real" && !ref) return v;
+        const r = ref || refYear();
+        return mode === "real" ? +v * yearLevel(refYear()) / yearLevel(r) : +v * level(ym(date)) / yearLevel(r);
+      },
+      /** an actual (nominal) price dated `date` -> the chosen basis */
+      fromNominal(v, date) {
+        if (v === null || v === undefined || mode === "nominal") return v;
+        return +v * yearLevel(refYear()) / level(ym(date));
+      },
+      /** an annual model value for calendar `year` */
+      annualFromReal(v, year, ref) {
+        if (v === null || v === undefined) return v;
+        const r = ref || refYear();
+        return mode === "real" ? +v * yearLevel(refYear()) / yearLevel(r) : +v * yearLevel(+year) / yearLevel(r);
+      },
+      unit() { return mode === "real" ? `real £, ${refYear()} money` : "nominal £, money of the day"; },
+      short() { return mode === "real" ? `£ (${refYear()} money)` : "£ (nominal)"; },
+      perMWh() { return mode === "real" ? `£/MWh (${refYear()} money)` : "£/MWh (nominal)"; },
+      /** the switch: re-renders the current page on change */
+      toggle() {
+        const el = seg([["real", `Real (${refYear()} £)`], ["nominal", "Nominal"]], mode, (v) => { money.set(v); route(); });
+        el.title = "Real: everything in today's money (CPI-adjusted). Nominal: money of the day, with ONS CPI and " +
+                   "2% a year after the last published month.";
+        return h("div", { class: "field" }, h("span", { class: "muted small" }, "Prices"), el);
+      },
+    };
+  })();
+
   // ------------------------------------------------------------------ shared metadata
   let metaPromise = null;
   function meta() { if (!metaPromise) metaPromise = api("meta.info"); return metaPromise; }
 
   window.App = { BOOT, h, $, debounce, fmt, api, chart, timeScale, zoomOpts, PALETTE, TECH_COLORS, cssVar, chartDefaults,
                  seriesPicker, seg, select, rbar, rval, drawer, loading, errorBox, empty, downloadCSV,
-                 register, route, go, setParams, parseHash, icon, meta, modules, refreshButton, apiPost };
+                 register, route, go, setParams, parseHash, icon, meta, modules, refreshButton, apiPost, money, snapshotButton };
 })();

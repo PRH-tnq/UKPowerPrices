@@ -42,6 +42,10 @@ endpoint = "{endpoint}"
 token = "{token}"
 batch_rows = 3000
 verify_tls = false
+[outlook]
+pestel_workbook = "{w}/outlook_in/Combined PESTEL.xlsx"
+third_party_dir = "{w}/outlook_in/third_party"
+exclude_from_synthesis = []
 [projects]
 focus_countries = ["GBR","USA","CHN","DEU","NOR"]
 baseline_date = "1995-01-01"
@@ -122,12 +126,21 @@ def main():
         t = time.time()
         cli.main(base + ["correlate"])
         print(f"== correlate done in {time.time() - t:.1f}s")
-        for cmd in (["news", "--dry-run"], ["forecast", "--to", "2030-12-31"]):
+        import outlook_fixtures as FX
+        (w / "outlook_in" / "third_party").mkdir(parents=True, exist_ok=True)
+        FX.make_pestel(w / "outlook_in" / "Combined PESTEL.xlsx")
+        FX.make_aurora(w / "outlook_in" / "third_party" / "Aurora Jan26.xlsx")
+        FX.make_ci(w / "outlook_in" / "third_party" / "CI GB Power Curve Databook March 2026.xlsm")
+        FX.make_bloomberg(w / "outlook_in" / "third_party" / "Bloomberg EnergyForwards_202601.xlsx")
+        FX.make_template(w / "outlook_in" / "third_party" / "example.csv")
+        for cmd in (["news", "--dry-run"], ["pestel"], ["forecast", "--to", "2030-12-31"], ["outlook"]):
             t = time.time()
             cli.main(base + cmd)
             print(f"== {' '.join(cmd)} done in {time.time() - t:.1f}s")
         check(w)
         check_forecast(w)
+        check_outlook(w)
+        check_pestel(w)
     if a.sync != "none":
         t = time.time()
         cli.main(base + ["sync"] + (["--full"] if a.skip_build else []))
@@ -140,7 +153,7 @@ def check_forecast(w: Path):
     runs = sorted((w / "reports" / "forecast").glob("*/forecast_point.parquet"))
     assert runs, "forecast produced no output"
     fp = pd.read_parquet(runs[-1])
-    assert set(fp["scenario"]) == {"central", "low_gas", "high_gas", "slow_build", "fast_build"}
+    assert set(fp["scenario"]) == {"central", "low_gas", "high_gas", "slow_build", "fast_build", "model_only"}
     assert str(pd.to_datetime(fp["target_date"]).max().date()) >= "2035-12-31"
     assert (fp["p10"] <= fp["p50"]).all() and (fp["p50"] <= fp["p90"]).all(), "bands must be ordered"
     sk = pd.read_parquet(runs[-1].parent / "forecast_skill.parquet")
@@ -152,6 +165,52 @@ def check_forecast(w: Path):
     hi = fp[fp["scenario"] == "high_gas"]
     assert hi["p50"].iloc[-400:].mean() > c["p50"].iloc[-400:].mean(), "high-gas scenario must price higher"
     print("FORECAST CHECKS PASSED")
+
+
+def check_pestel(w: Path):
+    """PESTEL run written, items per category within bounds, adjustment in the forecast, model-only kept."""
+    import json
+    latest = json.loads((w / "lake" / "pestel" / "latest.json").read_text(encoding="utf-8"))
+    d = Path(latest["run_dir"])
+    items = pd.read_parquet(d / "items.parquet")
+    sel = items[items["selected"] == 1]
+    n = sel.groupby("category").size()
+    assert len(n) == 6 and n.between(1, 12).all(), n
+    assert (sel["kind"] != "bill").all(), "bill-only factors must never be selected"
+    assert abs(sel.groupby("category")["weight"].sum() - 100).max() < 0.1
+    run = sorted((w / "reports" / "forecast").glob("*/run.json"))[-1]
+    p = json.loads(json.loads(run.read_text(encoding="utf-8"))["params_json"])
+    assert p["pestel"]["included"] and p["pestel"]["run_uid"] == latest["run_uid"]
+    fp = pd.read_parquet(run.parent / "forecast_point.parquet")
+    c = fp[fp.scenario == "central"].set_index("target_date")["p50"]
+    m = fp[fp.scenario == "model_only"].set_index("target_date")["p50"]
+    assert len(m) == len(c) and (c.head(40) - m.head(40)).abs().max() < 1e-6, "no PESTEL effect in the first 45 days"
+    dr = pd.read_parquet(run.parent / "forecast_driver.parquet")
+    late = (c - m).tail(400)
+    exp = dr[dr.scenario == "central"]["pestel_adj"].tail(12).mean()
+    assert abs(late.mean() - exp) < max(1.0, abs(exp) * 0.25), (late.mean(), exp)
+    print("PESTEL CHECKS PASSED", n.to_dict())
+
+
+def check_outlook(w: Path):
+    """Every model imported, values converted, the synthesis written; UKPP's own forecast untouched."""
+    import json
+    d = w / "lake" / "outlook"
+    m = pd.read_parquet(d / "models.parquet")
+    codes = set(m["code"])
+    assert {"UKPP", "UKPP_MODEL", "PESTEL", "ACTUAL"} <= codes, codes
+    assert {"A_202601", "CI_202603", "BF_202601", "EC_202602"} <= codes, codes
+    v = pd.read_parquet(d / "values.parquet")
+    assert v["value_real"].notna().all()
+    syn = pd.read_parquet(d / "synthesis.parquet")
+    meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
+    assert len(syn) and syn["synthesis"].notna().all() and meta["cpi_to"], meta
+    assert "UKPP_MODEL" not in meta["included"] and "UKPP" in meta["included"]
+    runs = sorted((w / "reports" / "forecast").glob("*/forecast_point.parquet"))
+    assert len(runs) == 1, "the outlook must not write or change forecast runs"
+    print(syn.round(1).to_string(index=False))
+    print(meta["status"])
+    print("OUTLOOK CHECKS PASSED")
 
 
 def check(w: Path):

@@ -1,5 +1,65 @@
 # Build log
 
+## PESTEL page, PESTEL in the forecast, snapshots, real/nominal (3 Dec 2026)
+
+Phil asked for a PESTEL page that updates from the news on Update all data, with factor counts per category set
+by how loudly each category features, weights and scores fed into the UKPP forecast, workbook-style graphs per
+category plus a combined view, saved snapshots of the whole model output, and a real/nominal switch across the
+model. Details are in `docs/PESTEL.md` and `docs/FORECAST.md`.
+
+- **Engine** (`pipeline/ukpp/pestel/`): a catalogue of the 60 workbook factors, plus 7 reviewed additions, plus
+  factors the news names.
+  - Claude Haiku maps each news article to a factor.
+  - Loudness is decayed relevance × strength × confidence. Each category gets 2–12 factors (36 in all) by its
+    share of the news.
+  - Weights are 60% news and 40% the workbook's importance.
+  - Claude Sonnet scores each factor as a **change from UKPP's own model**, rescoring only on new news or every
+    3 days. Without a key, the previous scores are kept.
+- **Forecast:** the credibility-weighted adjustment is added to the long-term model from day 45 (fully from day
+  90), capped at 35% of the price. The PESTEL band is added in quadrature. A new scenario, `model_only`, keeps
+  the forecast without it. Synthesis: `UKPP_PESTEL` is replaced by `UKPP_MODEL`.
+- **Storage and refresh:**
+  - Migration 008: `pestel_run`, `pestel_item`, `pestel_score`, `pestel_cat_year`, `pestel_total`, and
+    `forecast_driver.pestel_*`.
+  - Snapshots are stored as gzip JSON in `snapshot` and `snapshot_part`.
+  - The refresh order is now news → pestel → forecast → outlook.
+- **Portal:**
+  - PESTEL page: a combined chart, one card per category in the workbook's style, factor detail with reasoning
+    and headlines, and run history.
+  - Snapshots page: save, list, open, compare with today, download and delete.
+  - `App.money`, the real/nominal switch, is on Forecast, PESTEL, Synthesis and Snapshots. Every price is
+    converted as it loads, so the charts, tables, narrative and hover text all follow.
+  - The Forecast hover now includes the PESTEL contribution.
+
+## Synthesis: PESTEL model and consultants' forecasts (3 Dec 2026)
+
+Phil asked to bring in his 2025 PESTEL pricing model, to overlay three consultants' forecasts (Aurora, Cornwall
+Insight, Bloomberg forwards) in a way that takes their future editions, and to average all models on a separate
+page when UKPP diverges, without changing UKPP's own forecast. Details are in `docs/OUTLOOK.md`.
+
+- **PESTEL** (`outlook/pestel.py`): `Combined PESTEL.xlsx` is read directly. Model 2 is recomputed exactly: it
+  matches the workbook's cached values to the penny except 2031, where the workbook's Economic cell is `=-V111`
+  and drops that year's Economic factors. It is averaged with Model 1, as the workbook does.
+  - *Updated:* the £80 baseline is shifted to the actual 2025 average.
+  - *New overlay:* the 48 factors UKPP does not already model are added to UKPP linearly. The workbook's
+    weight × |impact| × impact squares impacts.
+- **Consultants** (`outlook/third_party.py`): files are recognised by content, with every edition kept. A CSV
+  template covers other providers.
+- **One price basis** (`outlook/basis.py`): new ONS CPI fetch (D7BT). Aurora real 2024, CI real 2024-25 and
+  Bloomberg nominal are all converted to the forecast year's money.
+- **Synthesis** (`outlook/synthesis.py`): UKPP diverges when it is more than 20% from the other models' median.
+  The synthesis is the average of the included models. Editions older than 6 months are flagged.
+- **Storage:** migration 007 (outlook and PESTEL tables). The new `outlook` step runs in refresh and daily.
+- **Portal:**
+  - New Synthesis page: models ticked in or out, divergence banner, year table, sources, PESTEL overlay chart,
+    factor register.
+  - Forecast page: *Other forecasts* toggle that draws the annual steps.
+  - The chart's hover now picks each series' nearest date. Index matching mis-paired history and forecast points.
+- **Finding on the current files:** all three editions predate 2026's price rise (actual 2026 is about £122/MWh
+  against their £77–85). UKPP is 27–71% above them for 2027–28 and within 16% from 2029.
+- **Verified here:** `tests/test_outlook.py` passes on synthetic workbooks and on the real files.
+  `tests/run_e2e.py` runs outlook and syncs to MariaDB, then the PHP endpoints are checked on that database.
+
 ## Update button (3 Dec 2026)
 
 An **Update all data** button on the Overview and Forecast pages runs `python -m ukpp refresh`: fetch, inbox

@@ -258,3 +258,33 @@ dl.facts dd { margin: 0; overflow-wrap: anywhere; }
 .refresh-box { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .refresh-msg { max-width: 420px; }
 .btn:disabled { opacity: .6; cursor: progress; }
+
+/* synthesis page */
+.banner { border-left: 4px solid var(--pos); }
+.banner.warn { border-left-color: var(--warn); }
+.banner p { margin: 6px 0 0; }
+.chip .swatch { width: 10px; height: 10px; border-radius: 2px; display: inline-block; flex: none; }
+.chip.stale { border-style: dashed; }
+.chip input { margin: 0; }
+td.cell-warn { color: var(--warn); font-weight: 600; }
+td.strong { font-weight: 600; }
+th.muted, td.muted { color: var(--muted); }
+td.wrap { white-space: normal; min-width: 260px; }
+
+/* snapshots, PESTEL */
+.snap-box { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-left: 6px; }
+.snap-form { display: inline-flex; gap: 6px; align-items: center; }
+.snap-form[hidden] { display: none; }
+.snap-label { width: 180px; padding: 4px 8px; border: 1px solid var(--line); border-radius: var(--radius-ctrl); background: var(--surface); color: var(--ink); }
+.cat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; }
+@media (max-width: 520px) { .cat-grid { grid-template-columns: 1fr; } }
+.cat-card .chart-box { height: 220px; }
+.share-bar { display: flex; height: 26px; border-radius: 6px; overflow: hidden; margin: 6px 0 4px; }
+.share-bar span { display: flex; align-items: center; justify-content: center; color: #fff; font-size: 11px; white-space: nowrap; overflow: hidden; }
+.kind { font-size: 11px; padding: 1px 6px; border-radius: 10px; border: 1px solid var(--line); color: var(--muted); }
+.kind.risk { border-color: var(--warn); color: var(--warn); }
+.kind.bill { text-decoration: line-through; }
+.news-list { margin: 4px 0 0; padding-left: 16px; font-size: 12px; color: var(--muted); }
+.news-list li { margin: 2px 0; }
+tr.detail td { background: var(--surface-2); }
+.btn-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }

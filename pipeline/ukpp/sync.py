@@ -227,6 +227,8 @@ def run(cfg, lake, full: bool = False, analysis_dir=None) -> dict:
 
         # labelled news (relevant items only), new since the last sync
         stats.update(_sync_news(sink, lake, full))
+        stats.update(_sync_outlook(sink, lake, full))
+        stats.update(_sync_pestel(sink, lake))
 
         # job log (every job from every run since the last sync)
         from . import runlog
@@ -316,3 +318,106 @@ def _sync_news(sink, lake, full: bool) -> dict:
     st["news_synced_at"] = str(pd.to_datetime(df["labelled_at"]).max())
     lake.save_state(st)
     return {"news_item": n}
+
+
+def _sync_outlook(sink, lake, full: bool) -> dict:
+    """Replace the outlook tables with the latest `ukpp outlook` results (a few thousand rows)."""
+    from pathlib import Path
+    st = lake.state()
+    d = Path(lake.root) / "outlook"
+    if not (st.get("outlook_pending") or full) or not (d / "meta.json").exists():
+        return {}
+    out = {}
+    models = pd.read_parquet(d / "models.parquet")
+    for c in ("vintage",):
+        models[c] = pd.to_datetime(models[c]).dt.date
+    models = models.astype(object).where(models.notna(), None)
+    old = [c for c in st.get("outlook_synced_codes", []) if c not in set(models["code"])]
+    if old:
+        out["outlook_value_deleted"] = sink.delete_in("outlook_value", "model_code", old)
+        sink.delete_in("outlook_model", "code", old)
+    mcols = ["code", "name", "kind", "provider", "vintage", "basis", "in_synthesis", "latest", "stale", "source_file", "notes"]
+    for c in mcols:
+        if c not in models:
+            models[c] = 0 if c in ("stale",) else None
+    out["outlook_model"] = sink.upsert("outlook_model", mcols, _rows(models, mcols), ["code"])
+    v = pd.read_parquet(d / "values.parquet")
+    v["period_start"] = pd.to_datetime(v["period_start"]).dt.date
+    sink.delete_in("outlook_value", "model_code", models["code"].tolist())
+    vcols = ["model_code", "scenario", "period_start", "granularity", "value_raw", "value_real"]
+    out["outlook_value"] = sink.upsert("outlook_value", vcols, _rows(v, vcols),
+                                       ["model_code", "scenario", "period_start", "granularity"])
+    syn = pd.read_parquet(d / "synthesis.parquet")
+    scols = ["year", "synthesis", "low", "high", "n_models", "ukpp", "median_others", "deviation", "diverges", "actual_to_date"]
+    for c in scols:
+        if c not in syn:
+            syn[c] = None
+    syn["diverges"] = syn["diverges"].astype(int)
+    sink.delete_in("outlook_synthesis", "year", list(range(2000, 2101)))
+    out["outlook_synthesis"] = sink.upsert("outlook_synthesis", scols, _rows(syn, scols), ["year"])
+    meta = (d / "meta.json").read_text(encoding="utf-8")
+    sink.upsert("outlook_meta", ["k", "v"], [["latest", meta]], ["k"])
+    for name, keys in (("pestel_factor", ["category", "factor_no", "year"]), ("pestel_effect", ["year", "category"])):
+        f = d / f"{name}.parquet"
+        if f.exists():
+            df = pd.read_parquet(f)
+            cols = [c for c in df.columns if c in {"pestel_factor": ["category", "factor_no", "year", "factor", "trend", "lower",
+                    "likely", "upper", "weight", "captured_by"], "pestel_effect": ["year", "category", "effect", "share"]}[name]]
+            sink.delete_in(name, "category", sorted(df["category"].unique()))
+            out[name] = sink.upsert(name, cols, _rows(df, cols), keys)
+    st = lake.state()
+    st["outlook_pending"] = False
+    st["outlook_synced_codes"] = models["code"].tolist()
+    lake.save_state(st)
+    return out
+
+
+KEEP_PESTEL_RUNS = 10
+
+
+def _sync_pestel(sink, lake) -> dict:
+    """Send each new PESTEL run (ukpp pestel) and keep the newest KEEP_PESTEL_RUNS in the database."""
+    from pathlib import Path
+    from .ids import series_id
+    st = lake.state()
+    pend = st.get("pestel_pending", [])
+    out = {}
+    for run_dir in pend:
+        d = Path(run_dir)
+        if not (d / "run.json").exists():
+            continue
+        meta = json.loads((d / "run.json").read_text(encoding="utf-8"))
+        rid = series_id(meta["run_uid"])
+        sink.upsert("pestel_run", ["id", "run_uid", "created_at", "as_of", "method", "n_selected", "n_articles", "summary", "meta_json"],
+                    [[rid, meta["run_uid"], meta["created_at"], meta["as_of"], meta["method"], meta["n_selected"],
+                      meta["n_articles"], meta["summary"][:1000], json.dumps(meta, default=str)]], ["id"])
+        items = pd.read_parquet(d / "items.parquet").rename(columns={"key": "item_key"})
+        items["kind"] = items["kind_scored"].where(items["kind_scored"].notna() & (items["selected"] == 1), items["kind"])
+        items = items.assign(run_id=rid, rationale=items["rationale"].fillna("").str.slice(0, 600),
+                             covers=items["covers"].astype(object).where(items["covers"].notna(), None))
+        icols = ["run_id", "item_key", "category", "name", "kind", "origin", "covers", "selected", "rank_no", "weight",
+                 "credibility", "loudness", "n_articles", "net_effect", "share", "n_items", "confidence", "scored_by",
+                 "rationale", "top_news"]
+        items = items.astype(object).where(items.notna(), None)
+        out["pestel_item"] = out.get("pestel_item", 0) + sink.upsert("pestel_item", icols, _rows(items, icols), ["run_id", "item_key"])
+        for table, f, cols, keys in (
+                ("pestel_score", "scores", ["run_id", "item_key", "year", "lower", "likely", "upper"], ["run_id", "item_key", "year"]),
+                ("pestel_cat_year", "cat_year", ["run_id", "category", "year", "lower", "likely", "upper", "n_items", "share"],
+                 ["run_id", "category", "year"]),
+                ("pestel_total", "totals", ["run_id", "year", "adj", "band_up", "band_down"], ["run_id", "year"])):
+            df = pd.read_parquet(d / f"{f}.parquet").rename(columns={"key": "item_key"}).assign(run_id=rid)
+            out[table] = out.get(table, 0) + sink.upsert(table, cols, _rows(df, cols), keys)
+    runs = []
+    for p in (Path(lake.root) / "pestel" / "runs").glob("*/run.json"):
+        try:
+            m = json.loads(p.read_text(encoding="utf-8"))
+            runs.append((m["created_at"], series_id(m["run_uid"])))
+        except Exception:
+            continue
+    old = [rid for _, rid in sorted(runs)[:-KEEP_PESTEL_RUNS]]
+    if old:
+        out["pestel_run_deleted"] = sink.delete_in("pestel_run", "id", old)
+    st = lake.state()
+    st["pestel_pending"] = []
+    lake.save_state(st)
+    return out

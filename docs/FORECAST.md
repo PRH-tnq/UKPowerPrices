@@ -37,6 +37,24 @@ loses to "the last three months' average" at 3 months and wins by 19% at 12 mont
 75–80% of outcomes fell inside the 10–90% bands. These figures are recomputed on every run and shown on the
 page.
 
+**PESTEL.** From day 45 (fully from day 90) the forecast includes the live PESTEL adjustment: the news-weighted
+factors UKPP's model does not cover, scored by Claude as changes from the model (docs/PESTEL.md). The scenario
+*Model only (before PESTEL)* is the forecast without it; the accuracy figures are for the model alone.
+
+**Real or nominal.** The model works in today's money (real £ of the forecast year). The *Prices* switch on the
+Forecast, PESTEL, Synthesis and Snapshots pages shows everything either in that money or in money of the day
+(nominal), converting with ONS CPI by month and 2% a year after the last published month. Actual prices are
+nominal by nature and are deflated in real mode. The choice is remembered in the browser.
+
+**Snapshots.** *Save snapshot* (Forecast, PESTEL, Synthesis and Snapshots pages) stores the whole model output -
+every scenario daily, drivers, skill, the PESTEL analysis, the synthesis and the CPI - in the database under a
+label. The Snapshots page lists them, reopens one (with today's forecast for comparison), downloads it as JSON or
+deletes it. Snapshots are kept until deleted; the database otherwise keeps only the latest 10 forecast runs.
+
+**Other forecasts.** The Synthesis page (docs/OUTLOOK.md) compares this forecast with the PESTEL model, Aurora,
+Cornwall Insight and market forwards, and averages them. Tick *Other forecasts* on this page to draw them as annual
+steps. Neither changes this forecast.
+
 **Not included.** Carbon prices (no free daily source), forward gas and power curves (licensed), policy
 changes not in the project database. The long-term model holds the low-carbon share at most 15 points above
 the highest month seen, because beyond that it would be extrapolating.

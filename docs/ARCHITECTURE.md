@@ -56,6 +56,9 @@ http.py           retries, rate limiting        runlog.py     job log (console, 
 fetchers/         elexon, fred, openmeteo, eia, files (manual CSV/ONS), derived
 projects/         normalise (tech/status/geo/date mapping, Collector), repd, gem, eia860, rollup, reserves
 analysis/         timing (point-in-time dates), correlate (scan, rolling), granger (forecasting tests)
+forecast/         short (1-90 day ridge), fundamentals (monthly gas/low-carbon model), pipeline_build, run
+news/             store, sources, label (Claude), features
+outlook/          pestel, third_party (Aurora/CI/Bloomberg/CSV), basis (CPI), synthesis, run  -> docs/OUTLOOK.md
 db.py, sync.py    direct MySQL or HTTPS ingest; incremental by changed dates
 ```
 
@@ -151,7 +154,9 @@ volatile spell) give 5–9% raw rejections, none after FDR and none predictive. 
 of the volatile ones. `run_e2e.py` checks the whole pipeline in a synthetic world where price depends on
 previous-day gas, wind and heating degree days.
 
-## Stage 2 (forecasting) — planned shape
+## Stage 2 (forecasting) — built
+
+Built as the hybrid forecast (docs/FORECAST.md) and the Synthesis page (docs/OUTLOOK.md). The plan it started from:
 
 `forecast_point` and `forecast_skill` already exist. The natural build:
 

@@ -105,7 +105,7 @@ def cmd_probe(args):
 
 def cmd_fetch(args):
     cfg, lake, http = _ctx(args)
-    from .fetchers import agsi, ecb, eia, elexon, entsoe, fred, nationalgas, neso, openmeteo, worldbank
+    from .fetchers import agsi, ecb, eia, elexon, entsoe, fred, nationalgas, neso, ons, openmeteo, worldbank
     start = date.fromisoformat(args.since) if args.since else cfg.start_date
     end = date.today() - timedelta(days=1)
     pstart = max(start, cfg.uk_power_start)
@@ -133,6 +133,7 @@ def cmd_fetch(args):
         ("neso_demand", registry.SOURCE_ID["NESO"], lambda: neso.fetch(http, lake, start)),
         ("entsoe_prices", registry.SOURCE_ID["ENTSOE"],
          lambda: entsoe.fetch(http, lake, cfg.get("api_keys", "entsoe", default=""), start, end)),
+        ("ons_cpi", registry.SOURCE_ID["ONS"], lambda: ons.fetch(http, lake)),
         ("gie_storage", registry.SOURCE_ID["GIE_AGSI"],
          lambda: agsi.fetch(http, lake, cfg.get("api_keys", "gie", default=""), start, end)),
     ]
@@ -246,11 +247,49 @@ def cmd_forecast(args):
     print(f"\nAll scenarios and daily values: {out}")
 
 
+def cmd_outlook(args):
+    """Import new consultants' editions and the PESTEL workbook, compare every model, write the synthesis."""
+    cfg, lake, _ = _ctx(args)
+    from .outlook import run as orun
+    with runlog.job("outlook", registry.SOURCE_ID["OUTLOOK"]) as j:
+        out = orun.run(cfg, lake, force=getattr(args, "force", False))
+        j["rows"] += len(out["synthesis"])
+    m = out["meta"]
+    for msg in m["messages"]:
+        print("  " + msg)
+    print(f"\nAll prices in real GBP of {m['ref_year']} (ONS CPI to {m['cpi_to'] or 'n/a'}, then {m['future_inflation']:.0%} a year).")
+    c = out["central"].copy()
+    names = dict(zip(out["models"]["code"], out["models"]["name"]))
+    c.columns = [names.get(x, x).split(" (")[0][:18] for x in c.columns]
+    syn = out["synthesis"].set_index("year")
+    c["Synthesis"] = syn["synthesis"]
+    c["UKPP vs others"] = (syn["deviation"] * 100).round(0).map(lambda v: f"{v:+.0f}%" if v == v else "")
+    print(c.round(1).to_string())
+    print("\n" + m["status"])
+
+
+def cmd_pestel(args):
+    """Map the news to PESTEL factors, re-weight them and re-score where the news has moved (before the forecast)."""
+    cfg, lake, _ = _ctx(args)
+    from .pestel import engine
+    with runlog.job("pestel", registry.SOURCE_ID["NEWS"]) as j:
+        out = engine.run(cfg, lake, force=getattr(args, "force", False))
+        j["rows"] += int(out["meta"]["n_selected"])
+    m = out["meta"]
+    for msg in m["messages"]:
+        print("  " + msg)
+    print(m["summary"])
+    t = out["items"]
+    print(t[t["selected"] == 1].groupby("category")["name"].apply(lambda s: "; ".join(s.head(4))).to_string())
+
+
 REFRESH_STEPS = [("fetch", "Downloading prices, weather, gas and grid data"),
                  ("import-files", "Importing files from the inbox"),
                  ("derive", "Calculating derived series"),
                  ("news", "Collecting and labelling news"),
+                 ("pestel", "Updating the PESTEL analysis from the news"),
                  ("forecast", "Updating the forecast"),
+                 ("outlook", "Comparing with consultants and the PESTEL model"),
                  ("sync", "Sending everything to the database")]
 
 
@@ -284,10 +323,10 @@ def cmd_refresh(args):
     save()
     args.only, args.since, args.full = None, None, False
     args.backfill, args.dry_run, args.label_all, args.limit = False, False, False, None
-    args.to, args.demand_growth = None, None
+    args.to, args.demand_growth, args.force = None, None, False
     args.target, args.max_features = "UK.POWER.MID.BASE", None
     fns = {"fetch": cmd_fetch, "import-files": cmd_import_files, "derive": cmd_derive, "news": cmd_news,
-           "correlate": cmd_correlate, "forecast": cmd_forecast, "sync": cmd_sync}
+           "correlate": cmd_correlate, "forecast": cmd_forecast, "outlook": cmd_outlook, "pestel": cmd_pestel, "sync": cmd_sync}
     failed = []
     for step in st["steps"]:
         step["status"] = "running"
@@ -360,7 +399,17 @@ def cmd_daily(args):
     args.backfill, args.dry_run, args.label_all, args.limit = False, False, False, None
     cmd_news(args)
     args.to, args.demand_growth = None, None
+    try:
+        args.force = False
+        cmd_pestel(args)
+    except Exception:                               # PESTEL must never stop the daily forecast
+        runlog.log.exception("daily: pestel failed")
     cmd_forecast(args)
+    try:
+        args.force = False
+        cmd_outlook(args)
+    except Exception:                               # the outlook must never stop the daily run
+        runlog.log.exception("daily: outlook failed")
     if date.today().weekday() == 0 or args.weekly:
         cmd_load_projects(args)
         cmd_reserves(args)
@@ -400,6 +449,12 @@ def main(argv=None):
     p.add_argument("--to", help="print the forecast to this date (YYYY-MM-DD); runs to 2035 at least")
     p.add_argument("--demand-growth", type=float, help="electricity demand growth per year (default 0.01)")
     p.set_defaults(fn=cmd_forecast)
+    p = sp.add_parser("pestel", help="update the PESTEL analysis from the news (weights, factors, scores)")
+    p.add_argument("--force", action="store_true", help="re-score every category now")
+    p.set_defaults(fn=cmd_pestel)
+    p = sp.add_parser("outlook", help="import consultants' forecasts and the PESTEL workbook; compare and synthesise")
+    p.add_argument("--force", action="store_true", help="re-import every third-party file, changed or not")
+    p.set_defaults(fn=cmd_outlook)
     sp.add_parser("migrate").set_defaults(fn=cmd_migrate)
     sp.add_parser("export-reference").set_defaults(fn=cmd_export_reference)
     p = sp.add_parser("daily"); p.add_argument("--weekly", action="store_true", help="force weekly jobs"); p.set_defaults(fn=cmd_daily)

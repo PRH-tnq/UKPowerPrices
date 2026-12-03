@@ -100,6 +100,12 @@ SOURCES = [
          url=None, licence="headlines and links only; articles remain the publishers' copyright",
          attribution="News: New York Times Article Search API and publisher RSS feeds; labels by Claude (Anthropic)",
          access_kind="api"),
+    dict(id=30, code="ONS", name="ONS consumer price inflation (CPI index D7BT)", publisher="Office for National Statistics",
+         url="https://www.ons.gov.uk/economy/inflationandpriceindices/timeseries/d7bt/mm23", licence="OGL v3",
+         attribution="Source: Office for National Statistics", access_kind="api"),
+    dict(id=31, code="OUTLOOK", name="Third-party price outlooks and PESTEL factors", publisher="Aurora, Cornwall Insight, Bloomberg, own PESTEL model",
+         url=None, licence="licensed to the client: do not redistribute", attribution=None, access_kind="manual",
+         notes="Imported from local files by `ukpp outlook`; never committed to git"),
     dict(id=90, code="DERIVED", name="Derived by UKPP pipeline", publisher="UKPP", url=None,
          licence="derived", attribution=None, access_kind="derived"),
     dict(id=91, code="PAID_1", name="Commercial project feed (reserved)", publisher="TBC", url=None,
@@ -193,6 +199,8 @@ def _static():
     define_series("FX.USDEUR", "US dollars per euro", "fx", "USD/EUR", "ECB", **w)
     define_series("FX.GBPEUR", "Pounds sterling per euro", "fx", "GBP/EUR", "ECB", **w)
     m = dict(native_freq="M", fill_method="ffill")
+    define_series("UK.CPI.D7BT", "UK consumer prices index (CPI, 2015=100)", "macro", "index", "ONS", region_code="GBR", **m,
+                  description="ONS series D7BT, monthly. Used to put price forecasts made in different years' money on one basis.")
     P = "WB_PINK"
     define_series("GAS.EUROPE.IMF", "European natural gas (World Bank Pink Sheet, monthly)", "gas_price", "USD/MMBtu", P, region_code="EUROPE", **m)
     define_series("GAS.JAPAN_LNG.IMF", "Japan LNG (World Bank Pink Sheet, monthly)", "gas_price", "USD/MMBtu", P, region_code="JPN", **m)

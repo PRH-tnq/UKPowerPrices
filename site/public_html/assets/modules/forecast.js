@@ -15,19 +15,50 @@ App.register({
       return;
     }
     const run = latest.run;
-    const SCEN = { central: "Central", low_gas: "Low gas (0.7x long-run level)", high_gas: "High gas (1.5x long-run level)",
-      slow_build: "Slow build-out (half the pipeline)", fast_build: "Fast build-out" };
-    const SCOL = { central: "#2f5bea", low_gas: "#3a8d3f", high_gas: "#c4561d", slow_build: "#b4436c", fast_build: "#0f8b8d" };
+    await App.money.load();
+    const M = App.money;
+    const SCEN = { central: "Central (with PESTEL)", low_gas: "Low gas (0.7x long-run level)", high_gas: "High gas (1.5x long-run level)",
+      slow_build: "Slow build-out (half the pipeline)", fast_build: "Fast build-out", model_only: "Model only (before PESTEL)" };
+    if (!run.pestel || !run.pestel.included) { SCEN.central = "Central"; delete SCEN.model_only; }
+    const SCOL = { central: "#2f5bea", low_gas: "#3a8d3f", high_gas: "#c4561d", slow_build: "#b4436c", fast_build: "#0f8b8d", model_only: "#7d9bff" };
+    // convert prices to the chosen money as they arrive, so every chart, table and sentence below follows the switch
+    const convert = (s, m) => {
+      s.history = s.history.map(([d, v]) => [d, M.fromNominal(v, d)]);
+      s.forecast = s.forecast.map(([d, a, b, c, w]) => [d, M.fromReal(a, d), M.fromReal(b, d), M.fromReal(c, d), w]);
+      s.scenario_months = (s.scenario_months || []).map((r) => ({ ...r, p50: M.fromReal(+r.p50, r.m) }));
+      m.rows = m.rows.map((r) => ({ ...r, p10: M.fromReal(+r.p10, r.month), p50: M.fromReal(+r.p50, r.month), p90: M.fromReal(+r.p90, r.month),
+        gas_p50: r.gas_p50 === null ? null : M.fromReal(+r.gas_p50, r.month), pestel_adj: r.pestel_adj === null || r.pestel_adj === undefined ? null : M.fromReal(+r.pestel_adj, r.month) }));
+      m.annual = m.annual.map((r) => ({ ...r, p50: M.annualFromReal(+r.p50, r.y) }));
+    };
     const maxDate = latest.range.last;
     const addYears = (n) => { const d = new Date(run.as_of + "T00:00:00Z"); d.setUTCFullYear(d.getUTCFullYear() + n); return d.toISOString().slice(0, 10); };
     const st = { to: params.to || (addYears(2) < maxDate ? addYears(2) : maxDate), scenario: params.scenario || "central",
-                 compare: params.compare === "1" };
+                 compare: params.compare === "1", others: params.others === "1" };
+    let overlay = null;                                   // other organisations' annual forecasts (Synthesis page data)
+    // hover: for each dataset, the point nearest the cursor's date (index matching breaks when series start on different days)
+    if (window.Chart && !Chart.Interaction.modes.ukppDate) {
+      Chart.Interaction.modes.ukppDate = (chart, e) => {
+        const pos = Chart.helpers.getRelativePosition(e, chart), xs = chart.scales.x, items = [];
+        const tol = Math.max(6, Math.abs(xs.getPixelForValue(20 * 864e5) - xs.getPixelForValue(0)));
+        chart.data.datasets.forEach((ds, di) => {
+          if (!chart.isDatasetVisible(di)) return;
+          const pts = chart.getDatasetMeta(di).data;
+          let lo = 0, hi = pts.length - 1;
+          while (lo < hi) { const mid = (lo + hi) >> 1; if (pts[mid].x < pos.x) lo = mid + 1; else hi = mid; }
+          const best = [lo - 1, lo].filter((i) => i >= 0 && i < pts.length && !pts[i].skip)
+            .sort((i, j) => Math.abs(pts[i].x - pos.x) - Math.abs(pts[j].x - pos.x))[0];
+          if (best !== undefined && Math.abs(pts[best].x - pos.x) <= tol) items.push({ element: pts[best], datasetIndex: di, index: best });
+        });
+        return items;
+      };
+    }
 
     const dateIn = h("input", { type: "date", value: st.to, min: latest.range.first, max: maxDate, "aria-label": "Forecast end date",
       onchange: (e) => { if (e.target.value) { st.to = e.target.value > maxDate ? maxDate : e.target.value; load(); } } });
     const quick = App.seg([["1", "1 yr"], ["2", "2 yr"], ["5", "5 yr"], ["max", "To " + maxDate.slice(0, 4)]], "",
       (v) => { st.to = v === "max" ? maxDate : (addYears(+v) < maxDate ? addYears(+v) : maxDate); dateIn.value = st.to; load(); });
     const cmp = h("input", { type: "checkbox", checked: st.compare, onchange: (e) => { st.compare = e.target.checked; load(); } });
+    const oth = h("input", { type: "checkbox", checked: st.others, onchange: (e) => { st.others = e.target.checked; load(); } });
     const chartEl = h("div", { class: "chart-box tall" });
     const headline = h("div", { class: "kpis" });
     const annualEl = h("div", {});
@@ -35,6 +66,7 @@ App.register({
     const gasEl = h("div", { class: "chart-box" });
     const capEl = h("div", { class: "chart-box" });
     const skillEl = h("div", {});
+    const storyEl = h("div", { class: "story" });
     const newsEl = h("div", {});
 
     view.append(
@@ -44,13 +76,18 @@ App.register({
           h("div", { class: "field" }, "Quick", quick),
           h("label", { class: "field" }, "Scenario", App.select(Object.entries(SCEN), st.scenario, (v) => { st.scenario = v; load(); })),
           h("label", { class: "field check" }, cmp, " Compare scenarios"),
+          h("label", { class: "field check", title: "Annual forecasts from the PESTEL model, consultants and market forwards (Synthesis page)" },
+            oth, " Other forecasts"),
+          M.toggle(),
           h("span", { class: "spacer" }),
-          h("div", { class: "field" }, "Data", App.refreshButton())),
+          h("div", { class: "field" }, "Data", h("div", { class: "btn-row" }, App.refreshButton(), App.snapshotButton()))),
         h("p", { class: "note" }, `Forecast made ${fmt.date(run.started_at)} from prices to ${fmt.date(run.as_of)}. `, run.summary || "")),
       headline,
-      h("div", { class: "panel" }, h("div", { class: "panel-head" }, h("h2", {}, "GB baseload price (GBP/MWh)"),
+      h("div", { class: "panel" }, h("div", { class: "panel-head" }, h("h2", {}, `GB baseload price (${M.perMWh()})`),
         h("span", { class: "muted" }, "Line: median. Band: 10–90% range. Ctrl+scroll to zoom.")), chartEl,
         h("p", { class: "note" }, `Up to ${run.blend_days ? run.blend_days[0] : 45} days ahead the forecast comes from the short-term model (recent prices, gas, wind, demand, interconnectors, European prices, news). It blends into the long-term model by day ${run.blend_days ? run.blend_days[1] : 90}, which works from gas prices and the build-out of wind, solar and nuclear in your project database. Beyond a few months it describes a range of outcomes, not a prediction of any one day.`)),
+      h("div", { class: "panel" }, h("div", { class: "panel-head" }, h("h2", {}, "What drives this forecast"),
+        h("span", { class: "muted" }, "Written from the model's own figures for the period and scenario shown")), storyEl),
       h("div", { class: "grid cols-2" },
         h("div", { class: "panel" }, h("div", { class: "panel-head" }, h("h2", {}, "Annual average by scenario"), h("span", { class: "spacer" }),
           h("button", { class: "btn small", onclick: () => downloadDaily() }, "Download daily CSV")), annualEl),
@@ -63,7 +100,75 @@ App.register({
         h("span", { class: "muted" }, "Labelled by Claude; relevance 2–3 of 3")), newsEl),
       assumptions());
 
-    let lastSeries = null;
+    let lastSeries = null, lastMonthly = null;
+
+    // Why is month i above/below its neighbours (2 months either side)? Splits the long-term model's price
+    // difference into gas, wind, solar, nuclear, demand and season, using the same equation and monthly
+    // output profiles the forecast used. Returns short lines for the chart tooltip.
+    function explainMonth(key) {
+      const rows = (lastMonthly ? lastMonthly.rows : []).filter((r) => r.gas_p50 !== null && r.lowcarbon !== null)
+        .map((r) => ({ m: r.month.slice(0, 7), mo: +r.month.slice(5, 7), p50: +r.p50, gas: +r.gas_p50, lc: +r.lowcarbon,
+                       wind: 1000 * r.wind_gw, solar: 1000 * r.solar_gw, nuclear: 1000 * r.nuclear_gw,
+                       pestel: r.pestel_adj === null || r.pestel_adj === undefined ? 0 : +r.pestel_adj }));
+      const i = rows.findIndex((r) => r.m === key);
+      if (i < 0) return [];
+      const nb = rows.slice(Math.max(0, i - 2), i).concat(rows.slice(i + 1, i + 3));
+      if (nb.length < 2) return [];
+      const r = rows[i], mean = (k) => nb.reduce((t, x) => t + x[k], 0) / nb.length;
+      const f = run.fundamentals || {}, p = f.params || {};
+      const sinM = (x) => Math.sin(2 * Math.PI * x.mo / 12), cosM = (x) => Math.cos(2 * Math.PI * x.mo / 12);
+      const parts = [];
+      const gasC = ((p.gas || 0) + (p.gas_x_lc || 0) * r.lc) * (r.gas - mean("gas"));
+      const lcPer = (p.lowcarbon || 0) + (p.gas_x_lc || 0) * r.gas;          // GBP/MWh per unit of low-carbon share
+      const dLc = r.lc - mean("lc");
+      const seasC = (p.sin || 0) * (sinM(r) - nb.reduce((t, x) => t + sinM(x), 0) / nb.length)
+                  + (p.cos || 0) * (cosM(r) - nb.reduce((t, x) => t + cosM(x), 0) / nb.length);
+      const pr = run.lc_profiles, ceil = run.lowcarbon_ceiling || 1;
+      const monthTxt = new Date(key + "-01T00:00:00Z").toLocaleString("en-GB", { month: "long", timeZone: "UTC" });
+      if (pr && pr.demand && pr.wind) {
+        // generation of each kind in units of the neighbours' demand, so the four effects add up to the share change
+        const t0 = Date.parse((run.lc_profiles_start || rows[0].m + "-01") + "T00:00:00Z"), g = run.demand_growth || 0;
+        const dem = (x) => pr.demand[x.mo - 1] * Math.pow(1 + g, (Date.parse(x.m + "-01T00:00:00Z") - t0) / 3.15576e10);
+        const gen = (x, k) => (pr[k][x.mo - 1] || 0) * x[k];
+        const dNb = nb.reduce((t, x) => t + dem(x), 0) / nb.length;
+        const share = (x) => ["wind", "solar", "nuclear"].reduce((t, k) => t + gen(x, k), 0) / dem(x);
+        const eff = {};
+        for (const k of ["wind", "solar", "nuclear"]) eff[k] = (gen(r, k) - nb.reduce((t, x) => t + gen(x, k), 0) / nb.length) / dNb;
+        const dU = share(r) - nb.reduce((t, x) => t + share(x), 0) / nb.length;
+        eff.demand = dU - eff.wind - eff.solar - eff.nuclear;
+        // the share is held at the ceiling: only the part that gets through moves the price
+        const sum = eff.wind + eff.solar + eff.nuclear + eff.demand;
+        const scale = Math.abs(sum) > 1e-6 ? dLc / sum : 0;
+        const demPct = 100 * (dem(r) / dNb - 1);
+        const prev = rows[i - 1];
+        const nucStep = prev ? (r.nuclear - prev.nuclear) / 1000 : 0;
+        const label = {
+          wind: (v) => `${v > 0 ? "Less" : "More"} wind: ${monthTxt} wind output per MW (last 3 yrs) ${v > 0 ? "is low" : "is high"}`,
+          solar: (v) => `${v > 0 ? "Less" : "More"} solar than the months around it`,
+          nuclear: (v) => Math.abs(nucStep) >= 0.3
+            ? (nucStep < 0 ? `Nuclear capacity falls ${fmt.num(prev.nuclear / 1000, 1)} → ${fmt.num(r.nuclear / 1000, 1)} GW (AGR closures)`
+                           : `Nuclear capacity rises ${fmt.num(prev.nuclear / 1000, 1)} → ${fmt.num(r.nuclear / 1000, 1)} GW (new units, e.g. Hinkley Point C)`)
+            : `${v > 0 ? "Lower" : "Higher"} nuclear output (outage/refuelling pattern)`,
+          demand: (v) => `Demand ${demPct >= 0 ? "+" : "−"}${fmt.num(Math.abs(demPct), 0)}% vs months around it`,
+        };
+        for (const k of ["wind", "solar", "nuclear", "demand"]) {
+          const c = lcPer * eff[k] * scale;
+          parts.push([label[k](c), c]);
+        }
+        if (r.lc >= ceil - 1e-3 && nb.some((x) => x.lc >= ceil - 1e-3)) parts.push([`Low-carbon share held at the ${fmt.num(100 * ceil, 0)}% ceiling`, 0]);
+      } else {
+        parts.push([`Low-carbon share ${fmt.num(100 * r.lc, 0)}% vs ${fmt.num(100 * mean("lc"), 0)}% around it`, lcPer * dLc]);
+      }
+      parts.push(["Gas price path", gasC], ["Seasonal pattern", seasC], ["PESTEL factors (PESTEL page)", r.pestel - mean("pestel")]);
+      const dev = r.p50 - mean("p50");
+      const head = Math.abs(dev) < 3 ? `${monthTxt}: in line with the months around it`
+        : `${monthTxt}: £${fmt.num(Math.abs(dev), 0)} ${dev > 0 ? "above" : "below"} the months around it`;
+      const shown = parts.filter(([t, c]) => Math.abs(c) >= 1 || (c === 0 && t.startsWith("Low-carbon share held")))
+        .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 4);
+      const out = ["", head, ...shown.map(([t, c]) => c === 0 ? `• ${t}` : `• ${t}: ${c > 0 ? "+" : "−"}£${fmt.num(Math.abs(c), 0)}`)];
+      if (Math.abs(r.pestel) >= 0.5) out.push(`PESTEL adds ${r.pestel > 0 ? "+" : "−"}£${fmt.num(Math.abs(r.pestel), 1)} to this month's level`);
+      return out;
+    }
 
     function assumptions() {
       const f = run.fundamentals || {};
@@ -94,23 +199,101 @@ App.register({
     }
 
     function card(label, value, sub) {
-      return h("div", { class: "panel kpi static" }, h("div", { class: "name" }, label), h("div", { class: "value" }, value, h("small", {}, "GBP/MWh")),
+      return h("div", { class: "panel kpi static" }, h("div", { class: "name" }, label), h("div", { class: "value" }, value, h("small", {}, M.perMWh())),
         h("div", { class: "muted tiny" }, sub || ""));
     }
 
     async function load() {
-      App.setParams({ to: st.to, scenario: st.scenario, compare: st.compare ? "1" : "" });
+      App.setParams({ to: st.to, scenario: st.scenario, compare: st.compare ? "1" : "", others: st.others ? "1" : "" });
+      if (st.others && overlay === null) {
+        overlay = await api("outlook.overlay").catch(() => ({ meta: null, models: [], rows: [] }));
+        const ref = overlay.meta && overlay.meta.ref_year;
+        overlay.rows = overlay.rows.map((r) => ({ ...r, v: M.annualFromReal(+r.v, r.y, ref) }));
+        overlay.synthesis = (overlay.synthesis || []).map((r) => ({ ...r, v: M.annualFromReal(+r.v, r.y, ref) }));
+      }
       App.loading(chartEl);
       try {
         const [s, m] = await Promise.all([api("forecast.series", { scenario: st.scenario, to: st.to }),
                                           api("forecast.monthly", { scenario: st.scenario, to: st.to })]);
+        convert(s, m);
         lastSeries = s;
+        lastMonthly = m;
         drawChart(s);
         drawHeadline(s);
         drawAnnual(m);
         drawMonthly(m);
         drawDrivers(m);
+        drawStory(s, m);
       } catch (e) { App.errorBox(chartEl, e); }
+    }
+
+    // ~150-word narrative built from the forecast itself: price path, gas, low-carbon build-out, nuclear, season, risk.
+    function drawStory(s, m) {
+      storyEl.innerHTML = "";
+      const rows = m.rows.map((r) => ({ ...r, p10: +r.p10, p50: +r.p50, p90: +r.p90, gas: r.gas_p50 === null ? null : +r.gas_p50,
+        lc: r.lowcarbon === null ? null : +r.lowcarbon, wind: +r.wind_gw, solar: +r.solar_gw, nuc: +r.nuclear_gw }));
+      const drv = rows.filter((r) => r.gas !== null && r.lc !== null);
+      const gbp = (v) => "£" + fmt.num(v, 0);
+      const mon = (d) => new Date(d.slice(0, 10) + "T00:00:00Z").toLocaleString("en-GB", { month: "short", year: "numeric", timeZone: "UTC" });
+      const avg = (a, k) => a.reduce((t, r) => t + r[k], 0) / a.length;
+      const say = (...parts) => storyEl.append(h("p", {}, parts.filter(Boolean).join(" ")));
+      if (rows.length < 3 || drv.length < 2) {
+        say(`Over this short period the forecast comes mainly from the short-term model, which follows recent prices, gas, wind, demand,`,
+            `interconnector flows and European prices. Choose a later end date to see the longer-term drivers.`);
+        return;
+      }
+      // compare the first and last 12 months when the period allows (removes the season); otherwise first vs last month
+      const yr = drv.length >= 24;
+      const pack = (w) => ({ month: w[0].month, p50: avg(w, "p50"), gas: avg(w, "gas"), lc: avg(w, "lc"), wind: avg(w, "wind"), solar: avg(w, "solar") });
+      const a = yr ? pack(drv.slice(0, 12)) : pack([drv[0]]), b = yr ? pack(drv.slice(-12)) : pack([drv[drv.length - 1]]);
+      const endM = mon(drv[drv.length - 1].month);
+      const startLabel = yr ? "over the next 12 months" : `in ${mon(drv[0].month)}`, endLabel = yr ? `over the final 12 months (to ${endM})` : `in ${endM}`;
+      const chg = b.p50 / a.p50 - 1;
+      const dir = Math.abs(chg) < 0.05 ? "broadly flat" : chg < 0 ? `down ${fmt.num(-100 * chg, 0)}%` : `up ${fmt.num(100 * chg, 0)}%`;
+      const scen = SCEN[st.scenario].split(" (")[0].toLowerCase();
+
+      // split the modelled change between gas and low-carbon share (interaction term shared at the midpoints)
+      const p = (run.fundamentals || {}).params || {};
+      const gm = (a.gas + b.gas) / 2, lm = (a.lc + b.lc) / 2;
+      const sens = (p.gas || 0) + (p.gas_x_lc || 0) * lm;                 // GBP/MWh power per GBP/MWh gas
+      const dGas = sens * (b.gas - a.gas), dLc = ((p.lowcarbon || 0) + (p.gas_x_lc || 0) * gm) * (b.lc - a.lc);
+      const tot = Math.abs(dGas) + Math.abs(dLc);
+      const share = (x) => tot > 0 ? fmt.num(100 * Math.abs(x) / tot, 0) + "%" : "–";
+      const lr = (run.fundamentals || {}).gas_long_run;
+
+      const gasTxt = `Gas is ${Math.abs(dGas) >= Math.abs(dLc) ? "the main" : "the other"} driver (~${share(dGas)} of the change): gas plants`
+        + ` set the price in most hours, and gas ${b.gas < a.gas ? "eases" : "rises"} from about ${gbp(a.gas)} to ${gbp(b.gas)}/MWh`
+        + (lr && st.scenario !== "low_gas" && st.scenario !== "high_gas" ? ` as it reverts towards its 2018–26 average of ${gbp(lr)}.` : ` under this scenario.`)
+        + ` Each £1 on gas moves power by about ${"£" + fmt.num(sens, 1)}.`;
+      const lcTxt = `Wind grows from ${fmt.num(a.wind, 0)} to ${fmt.num(b.wind, 0)} GW and solar from ${fmt.num(a.solar, 0)} to ${fmt.num(b.solar, 0)} GW,`
+        + ` lifting the low-carbon share of generation from ${fmt.num(100 * a.lc, 0)}% to ${fmt.num(100 * b.lc, 0)}%`
+        + ` (~${share(dLc)} of the change), so fewer hours are set by gas.`;
+
+      const nucMin = rows.reduce((x, r) => (r.nuc < x.nuc ? r : x), rows[0]), nucEnd = rows[rows.length - 1].nuc, nuc0 = rows[0].nuc;
+      let nucTxt = "";
+      if (nucMin.nuc < nuc0 - 0.5) nucTxt = `Nuclear capacity falls to ${fmt.num(nucMin.nuc, 1)} GW by ${mon(nucMin.month)} as AGR stations close`
+        + (nucEnd > nucMin.nuc + 1 ? `, then recovers to ${fmt.num(nucEnd, 1)} GW with Hinkley Point C.` : ", holding prices up slightly.");
+      else if (nucEnd > nuc0 + 1) nucTxt = `New nuclear (Hinkley Point C) adds ${fmt.num(nucEnd - nuc0, 1)} GW.`;
+
+      let seasTxt = "";
+      if (rows.length >= 12) {
+        const mm = (ms) => rows.filter((r) => ms.includes(+r.month.slice(5, 7)));
+        const w = mm([12, 1, 2]), su = mm([6, 7, 8]);
+        const gap = w.length && su.length ? avg(w, "p50") - avg(su, "p50") : null;
+        if (gap !== null) seasTxt = Math.abs(gap) < 2 ? "Winter and summer prices are about the same."
+          : gap > 0 ? `Winters run about ${gbp(gap)} above summers, with higher demand and less solar.`
+                    : `Summers run about ${gbp(-gap)} above winters in this forecast.`;
+      }
+      const last = rows[rows.length - 1];
+      const ys = m.annual.map((r) => +r.y), yEnd = Math.max(...ys);
+      const ann = (sc) => { const r = m.annual.find((x) => x.scenario === sc && +x.y === yEnd); return r ? +r.p50 : null; };
+      const lo = ann("low_gas"), hi = ann("high_gas");
+      const riskTxt = `By ${mon(last.month)} the 10–90% range is ${gbp(last.p10)}–${gbp(last.p90)}, mostly from gas price uncertainty`
+        + (lo !== null && hi !== null ? `; the low- and high-gas scenarios give ${yEnd} averages of ${gbp(lo)} and ${gbp(hi)}.` : ".");
+
+      const drivers = Math.abs(dGas) >= Math.abs(dLc) ? [gasTxt, lcTxt] : [lcTxt, gasTxt];
+      say(`In the ${scen} case the baseload price averages about ${gbp(a.p50)}/MWh ${startLabel} and ${gbp(b.p50)} ${endLabel}, ${dir}.`, ...drivers);
+      say(nucTxt, seasTxt, riskTxt);
     }
 
     function drawHeadline(s) {
@@ -164,11 +347,41 @@ App.register({
         for (const [sc, pts] of Object.entries(by)) if (sc !== st.scenario)
           ds.push({ label: SCEN[sc].split(" (")[0] + " (monthly median)", data: pts, borderColor: SCOL[sc], borderDash: [5, 4], borderWidth: 1.5, pointRadius: 0 });
       }
+      if (st.others && overlay && overlay.rows.length) {
+        // annual values drawn as monthly steps inside the chart's range
+        const end = s.to, start = s.history.length ? s.history[0][0] : s.as_of;
+        const OC = ["#a86b00", "#0f8b8d", "#b4436c", "#5d8c3a", "#6b4fbb", "#7d9bff"];
+        const steps = (rows) => rows.flatMap((r) => Array.from({ length: 12 }, (_, i) => ({ x: `${r.y}-${String(i + 1).padStart(2, "0")}-01`, y: +r.v })))
+          .filter((p) => p.x >= start.slice(0, 7) + "-01" && p.x <= end);
+        const names = Object.fromEntries(overlay.models.map((m) => [m.model_code || m.code, m]));
+        let k = 0;
+        const by = {};
+        for (const r of overlay.rows) (by[r.model_code] = by[r.model_code] || []).push(r);
+        for (const [code, rows] of Object.entries(by)) {
+          const m = names[code] || { name: code };
+          const pts = steps(rows);
+          if (pts.length) ds.push({ label: `${m.name} (annual)`, data: pts, stepped: "after",
+            borderColor: OC[k++ % OC.length], borderDash: code === "UKPP_MODEL" ? [2, 3] : [6, 4], borderWidth: 1.5, pointRadius: 0 });
+        }
+        const sp = steps(overlay.synthesis || []);
+        if (sp.length) ds.push({ label: "Synthesis of all models (annual)", data: sp, stepped: "after", borderColor: App.cssVar("--ink") || "#222",
+          borderWidth: 2.5, pointRadius: 0 });
+      }
       App.chart(chartEl, { type: "line", data: { datasets: ds }, ariaLabel: "Price forecast with uncertainty band",
-        options: { interaction: { mode: "index", intersect: false }, parsing: true,
-          scales: { x: App.timeScale(), y: { title: { display: true, text: "GBP/MWh" } } },
+        options: { interaction: { mode: "ukppDate", intersect: false }, parsing: true,
+          scales: { x: App.timeScale(), y: { title: { display: true, text: M.perMWh() } } },
           plugins: { zoom: App.zoomOpts, legend: { labels: { filter: (i) => !["90%", "10%"].includes(i.text) } },
-                     tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${fmt.num(c.raw.y, 1)}` } } } } });
+                     tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${fmt.num(c.raw.y, 1)}`,
+                       afterBody: (items) => {
+                         const d = items.length ? String(items[0].raw.x).slice(0, 10) : "";
+                         if (!d || d <= s.as_of) return [];
+                         const days = (Date.parse(d + "T00:00:00Z") - Date.parse(s.as_of + "T00:00:00Z")) / 864e5;
+                         const b = run.blend_days || [45, 90];
+                         if (days <= b[0]) return ["", "Short-term model: recent prices, gas, wind,", "demand, interconnectors and European prices"];
+                         const lines = explainMonth(d.slice(0, 7));
+                         if (days < b[1]) lines.push(`(blending from the short-term model until day ${b[1]})`);
+                         return lines;
+                       } } } } } });
     }
 
     function drawAnnual(m) {
@@ -180,7 +393,7 @@ App.register({
         h("thead", {}, h("tr", {}, h("th", {}, "Scenario"), ...years.map((y) => h("th", { class: "num" }, String(y))))),
         h("tbody", {}, ...Object.keys(SCEN).filter((k) => by[k]).map((k) => h("tr", { "aria-selected": k === st.scenario ? "true" : "false" },
           h("td", { class: "nowrap" }, SCEN[k].split(" (")[0]), ...years.map((y) => h("td", { class: "num" }, fmt.num(by[k][y], 0)))))))));
-      annualEl.appendChild(h("p", { class: "note" }, "Median of each year's daily forecasts, GBP/MWh. Partial years cover only the forecast days."));
+      annualEl.appendChild(h("p", { class: "note" }, `Median of each year's daily forecasts, ${M.perMWh()}. Partial years cover only the forecast days.`));
     }
 
     function drawMonthly(m) {

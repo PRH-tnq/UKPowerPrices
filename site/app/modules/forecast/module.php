@@ -5,7 +5,7 @@ use Ukpp\Db;
 use Ukpp\Http;
 use Ukpp\HttpError;
 
-$scenarios = ['central', 'low_gas', 'high_gas', 'slow_build', 'fast_build'];
+$scenarios = ['central', 'low_gas', 'high_gas', 'slow_build', 'fast_build', 'model_only'];
 
 $latestRun = static function (): ?array {
     $id = Http::int('run');
@@ -34,8 +34,27 @@ return [
                               'as_of' => $p['as_of'] ?? null, 'demand_growth' => $p['demand_growth'] ?? null,
                               'blend_days' => $p['blend_days'] ?? null, 'fundamentals' => $p['fundamentals'] ?? null,
                               'lowcarbon_ceiling' => $p['lowcarbon_ceiling'] ?? null,
-                              'capacity' => $p['capacity_assumptions'] ?? null],
+                              'capacity' => $p['capacity_assumptions'] ?? null,
+                              'lc_profiles' => $p['lc_profiles'] ?? null, 'lc_profiles_start' => $p['lc_profiles_start'] ?? null,
+                              'pestel' => $p['pestel'] ?? null],
                     'range' => $range, 'skill' => $skill, 'runs' => $runs, 'scenarios' => $scenarios];
+        },
+
+        // ONS CPI by month and the money year of the model, for the real / nominal switch (App.money).
+        'cpi' => static function () use ($latestRun): array {
+            $run = $latestRun();
+            $p = $run ? (json_decode((string)$run['params_json'], true) ?: []) : [];
+            $sid = (int)Db::val("SELECT id FROM series WHERE code = 'UK.CPI.D7BT'");
+            $rows = $sid ? Db::all('SELECT DATE_FORMAT(obs_date, "%Y-%m") m, value v FROM observation_daily
+                                    WHERE series_id = ? ORDER BY obs_date', [$sid]) : [];
+            $g = 0.02;
+            try {
+                $mv = Db::val("SELECT v FROM outlook_meta WHERE k = 'latest'");
+                $mm = $mv ? json_decode((string)$mv, true) : null;
+                if ($mm && isset($mm['future_inflation'])) $g = (float)$mm['future_inflation'];
+            } catch (\Throwable $e) { /* outlook not set up */ }
+            return ['ref_year' => (int)substr((string)($p['as_of'] ?? gmdate('Y-m-d')), 0, 4), 'future_inflation' => $g,
+                    'cpi' => array_map(static fn($r) => [$r['m'], (float)$r['v']], $rows)];
         },
 
         // Actual prices before the forecast and the forecast band to the chosen end date.
@@ -69,7 +88,7 @@ return [
             $to = Http::date('to') ?? gmdate('Y-m-d', strtotime('+2 years'));
             $rows = Db::all('SELECT DATE_FORMAT(f.target_date, "%Y-%m-01") month, AVG(f.p10) p10, AVG(f.p50) p50, AVG(f.p90) p90,
                                     MAX(d.gas_p50) gas_p50, MAX(d.lowcarbon) lowcarbon, MAX(d.wind_gw) wind_gw,
-                                    MAX(d.solar_gw) solar_gw, MAX(d.nuclear_gw) nuclear_gw
+                                    MAX(d.solar_gw) solar_gw, MAX(d.nuclear_gw) nuclear_gw, MAX(d.pestel_adj) pestel_adj
                              FROM forecast_point f
                              LEFT JOIN forecast_driver d ON d.run_id = f.run_id AND d.scenario = f.scenario
                                   AND d.month = DATE_FORMAT(f.target_date, "%Y-%m-01")

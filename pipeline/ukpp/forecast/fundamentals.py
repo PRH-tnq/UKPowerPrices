@@ -103,18 +103,29 @@ def lowcarbon_cap(df: pd.DataFrame) -> float:
     return min(0.8, seen + 0.15)
 
 
-def lowcarbon_path(df: pd.DataFrame, caps: pd.DataFrame, months: pd.DatetimeIndex, demand_growth: float) -> pd.Series:
-    """Projected low-carbon share: generation per MW by calendar month (last 3 years) x capacity / demand,
-    held at lowcarbon_cap()."""
+def lowcarbon_profiles(df: pd.DataFrame) -> dict:
+    """Calendar-month profiles behind lowcarbon_path (last 3 years): generation per MW of capacity for wind,
+    solar and nuclear, and total generation (demand). Saved with each forecast so the portal can explain
+    month-to-month bumps."""
     recent = df[df.index >= df.index.max() - pd.DateOffset(years=3)].copy()
     out = {}
     for comp, capcol, group in (("wind_gen", "wind_cap", "wind"), ("solar_gen", "solar_cap", "solar"),
                                 ("nuclear_gen", "nuclear_cap", "nuclear")):
         per_mw = (recent[comp] / recent[capcol]).replace([np.inf, -np.inf], np.nan)
-        prof = per_mw.groupby(recent.index.month).mean()
-        out[comp] = prof.reindex(months.month).values * caps[group].values
+        out[group] = per_mw.groupby(recent.index.month).mean().reindex(range(1, 13))
+    out["demand"] = recent["total_gen"].groupby(recent.index.month).mean().reindex(range(1, 13))
+    return out
+
+
+def lowcarbon_path(df: pd.DataFrame, caps: pd.DataFrame, months: pd.DatetimeIndex, demand_growth: float) -> pd.Series:
+    """Projected low-carbon share: generation per MW by calendar month (last 3 years) x capacity / demand,
+    held at lowcarbon_cap()."""
+    prof = lowcarbon_profiles(df)
+    out = {}
+    for group in ("wind", "solar", "nuclear"):
+        out[group] = prof[group].reindex(months.month).values * caps[group].values
     gen = pd.DataFrame(out, index=months).fillna(0.0)
-    dem_prof = recent["total_gen"].groupby(recent.index.month).mean()
+    dem_prof = prof["demand"]
     years = (months - months[0]).days / 365.25
     demand = dem_prof.reindex(months.month).values * (1 + demand_growth) ** years
     return (gen.sum(axis=1) / demand).clip(0, lowcarbon_cap(df))

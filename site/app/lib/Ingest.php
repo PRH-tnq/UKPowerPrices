@@ -14,6 +14,8 @@ final class Ingest
         'source', 'region', 'series', 'observation_daily', 'observation_hh', 'project', 'project_milestone',
         'project_attribute', 'project_link', 'ingest_log', 'analysis_run', 'correlation_result',
         'correlation_rolling', 'granger_result', 'forecast_point', 'forecast_skill', 'forecast_driver', 'news_item',
+        'outlook_model', 'outlook_value', 'outlook_synthesis', 'outlook_meta', 'pestel_factor', 'pestel_effect',
+        'pestel_run', 'pestel_item', 'pestel_score', 'pestel_cat_year', 'pestel_total',
     ];
     private const DELETABLE = [
         'observation_daily' => ['series_id'],
@@ -23,6 +25,12 @@ final class Ingest
         'granger_result'    => ['run_id'],
         'forecast_point'    => ['run_id'],
         'analysis_run'      => ['id'],
+        'outlook_model'     => ['code'],
+        'outlook_value'     => ['model_code'],
+        'outlook_synthesis' => ['year'],
+        'pestel_factor'     => ['category'],
+        'pestel_effect'     => ['category'],
+        'pestel_run'        => ['id'],
     ];
 
     public static function handle(): never

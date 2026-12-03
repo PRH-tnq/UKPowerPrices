@@ -38,6 +38,33 @@ label_model = "claude-haiku-4-5"
 default_end = "2035-12-31"   # the forecast always runs at least this far; the portal shows any date up to it
 demand_growth = 0.01         # electricity demand growth per year in the long-term model
 
+[outlook]
+# Other views of the GB price beside UKPP's own forecast (`ukpp outlook`, the Synthesis page).
+# Your PESTEL workbook (Combined PESTEL.xlsx layout) and the folder you drop consultants' files into. Both are read
+# in place; licensed files are never copied into git.
+pestel_workbook = ""      # e.g. "C:/Users/you/OneDrive/Documents/Research/Combined PESTEL.xlsx"
+third_party_dir = ""      # e.g. "C:/Users/you/OneDrive/Documents/Research/Third Party"
+divergence_threshold = 0.20   # UKPP 'diverges' in a year when it is this far from the other models' median
+future_inflation = 0.02       # CPI growth assumed after the last published ONS month
+stale_months = 6              # editions older than this are flagged on the Synthesis page
+pestel_rebase = true          # shift the PESTEL path so its GBP 80 2025 baseline matches the actual 2025 average
+exclude_from_synthesis = []   # model codes (or prefixes) left out of the average (UKPP model-only is always left out)
+# pestel_captured = ["global energy price", "growth of renewables"]   # override which factors UKPP already covers
+# [outlook.weights]       # optional weights in the synthesis average (default 1 each)
+# UKPP = 1.0
+
+[pestel]
+# Live PESTEL analysis (`ukpp pestel`, the PESTEL page; docs/PESTEL.md). Runs in Update all data before the forecast.
+total_items = 36            # factors shared across the six categories by how loudly each features in the news
+min_items = 2
+max_items = 12
+half_life_days = 120        # older news counts for less
+window_days = 400
+rescore_days = 3            # re-score a category at least this often (needs an Anthropic key)
+rescore_min_articles = 3    # ... or sooner when it has this many new strong articles
+new_factor_min_articles = 3 # news-named factors join the catalogue after this many articles
+score_model = "claude-sonnet-4-5"   # scores; mapping uses [news] label_model (Haiku)
+
 [sources]
 # Optional: pin the World Bank monthly workbook if the automatic link discovery ever fails.
 world_bank_monthly_url = ""
