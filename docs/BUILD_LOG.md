@@ -1,5 +1,39 @@
 # Build log
 
+## Correlation and forecasting tests made rigorous (3 Dec 2026)
+
+Phil asked for the analysis to be as rigorous as possible. Problems found in the first real run, and fixes:
+
+| Problem | Effect on the real data | Fix |
+|---|---|---|
+| Monthly values stored on the 1st of their month and filled forward, so the panel "knew" each month's average from its first day | European gas "leads" power by 1 day at r = +0.82; South African coal r = +0.71 | Every feature dated by when it was published (`analysis/timing.py`): monthly = month end + 5 days, annual = + 180 days, project capacity = + 183 days. Gas year-on-year falls to r = +0.67 and is no longer significant |
+| Seasonal anomaly used a centred trend and a whole-sample seasonal profile (future data) | Future information in a "lead" | Trailing trend, seasonal profile from earlier years only, weekday pattern removed using earlier data |
+| Weekly cycle shared by price, demand and generation | Spurious 7- and 14-day "leads" (demand at 14 days) | Weekday adjustment of daily series |
+| Pearson alone; a few 2022 spikes could carry a result | — | A test counts only if Pearson and Spearman are both significant |
+| Granger on the 30 top correlations, chosen from the same data | Selection bias | Every feature tested |
+| Best of 7 lags, then the p-value of that best lag | p-values too small | One lag order by BIC on the first 70%, one joint test |
+| Ordinary F-test | Simulated: 77% of unrelated but equally volatile series "significant" at 5% | HC3 robust Wald with a wild-bootstrap correction: 5–9% |
+| Monthly series tested at daily frequency | Nothing to test (changes one day a month) | Monthly series tested against the monthly average price |
+| No out-of-sample check | — | Expanding-window refits on the last 30%, Clark–West test, Bonferroni across the in-sample survivors; verdicts `predictive`, `in-sample only`, `short history`, `none`, `non-stationary` |
+
+The Drivers page gains a **Forecasting tests** table and the verdict in each feature's panel. The on-demand
+lag tool in the feature panel also dates features by publication. Migration 005 adds the new Granger columns.
+
+**Result on the real data** (820 features; 325 testable for Granger): 232 correlation tests significant
+(was 344). Two series pass both forecasting stages, the Irish interconnectors (East–West and Moyle): more
+imports from Ireland yesterday, lower price change today; each removes about 2.5% of the squared one-day
+forecast error. Greenlink is significant but too new for the out-of-sample check. Imbalance prices correlate
+at r = +0.81 with the next day's price anomaly but add nothing beyond the price's own past. No monthly
+series (gas, coal, capacity, reserves) passes: 107 months of price history is not enough to show it.
+
+**Data limits found:** the Elexon Insights API returns market index prices only from 13 Sep 2016, not 2001,
+so the 2001–10 and 2011–20 windows are empty or partial. There is no daily GB gas price in the lake (the SAP
+import has not been run), and gas is the main driver of GB power prices. SSP and SBP are identical since
+the single imbalance price (Nov 2015).
+
+Validation: `tests/validate_stats.py` (timing, causality of transforms, monthly look-ahead, planted leader
+and decoys, false-positive rate) and `tests/run_e2e.py` (Granger verdicts on the synthetic world).
+
 ## Project loaders checked against the real files (2 Dec 2026)
 
 Phil downloaded 26 years of EIA-860, 30 GEM workbooks and the REPD. Every loader was run on those files in the build

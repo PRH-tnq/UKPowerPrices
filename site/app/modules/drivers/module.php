@@ -53,7 +53,8 @@ return [
             $windows = array_column(Db::all('SELECT DISTINCT window_code FROM correlation_result WHERE run_id = ?', [$run]),
                 'window_code');
             $gr = [];
-            foreach (Db::all('SELECT feature_series_id, best_lag, p_value, q_value FROM granger_result WHERE run_id = ?', [$run]) as $g) {
+            foreach (Db::all('SELECT feature_series_id, freq, best_lag, p_value, q_value, oos_r2, oos_p, verdict
+                              FROM granger_result WHERE run_id = ?', [$run]) as $g) {
                 $gr[(int)$g['feature_series_id']] = $g;
             }
             $rows = Db::all($sql, $p);
@@ -62,6 +63,24 @@ return [
             }
             return ['run' => Db::one('SELECT id, started_at, summary FROM analysis_run WHERE id = ?', [$run]),
                     'windows' => $windows, 'rows' => $rows];
+        },
+
+        // Granger tests for the run: every feature, at its own frequency, with the out-of-sample check.
+        'granger' => static function () use ($latestRun): array {
+            $run = Http::int('run') ?: $latestRun();
+            if (!$run) return ['rows' => []];
+            $all = Http::int('all', 0) === 1;
+            $w = $all ? '' : " AND (g.verdict IN ('predictive','in-sample only','short history') OR (g.verdict IS NULL AND g.q_value < 0.05))";
+            $rows = Db::all("SELECT g.feature_series_id, s.code, s.name, s.category, g.freq, g.best_lag, g.max_lag, g.n_obs,
+                                    g.f_stat, g.p_value, g.q_value, g.coef_sum, g.stationary, g.oos_n, g.oos_r2, g.oos_p, g.verdict
+                             FROM granger_result g JOIN series s ON s.id = g.feature_series_id
+                             WHERE g.run_id = ?$w
+                             ORDER BY FIELD(COALESCE(g.verdict, ''), 'predictive', 'in-sample only', 'short history', 'none', 'non-stationary', ''),
+                                      g.oos_r2 IS NULL, g.oos_r2 DESC, g.q_value
+                             LIMIT 1000", [$run]);
+            $counts = Db::all('SELECT COALESCE(verdict, IF(q_value < 0.05, \'in-sample only\', \'none\')) v, COUNT(*) n
+                               FROM granger_result WHERE run_id = ? GROUP BY v', [$run]);
+            return ['rows' => $rows, 'counts' => array_column($counts, 'n', 'v')];
         },
 
         // Everything about one feature: lag profile per window/transform, rolling r, Granger.
@@ -94,7 +113,7 @@ return [
             $metas = Series::meta([$t, $f]);
             if (count($metas) < 2) throw new HttpError('unknown series', 404);
             $ys = Series::transform(Series::daily($metas[$t], $from, $to), $tf);
-            $xs = Series::transform(Series::daily($metas[$f], $from, $to), $tf);
+            $xs = Series::transform(Series::daily($metas[$f], $from, $to, true), $tf);   // feature dated by publication
             [$dates, $ya, $xa] = Stats::align($ys, $xs);
             if (count($dates) < 30) return ['rows' => [], 'n_days' => count($dates)];
             $k = min(60, max(5, intdiv(count($dates), 10)));

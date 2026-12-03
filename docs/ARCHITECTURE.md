@@ -55,7 +55,7 @@ registry.py       sources + series definitions  lake.py       parquet working st
 http.py           retries, rate limiting        runlog.py     job log (console, file, ingest_log)
 fetchers/         elexon, fred, openmeteo, eia, files (manual CSV/ONS), derived
 projects/         normalise (tech/status/geo/date mapping, Collector), repd, gem, eia860, rollup, reserves
-analysis/         correlate (scan, Granger, rolling)
+analysis/         timing (point-in-time dates), correlate (scan, rolling), granger (forecasting tests)
 db.py, sync.py    direct MySQL or HTTPS ingest; incremental by changed dates
 ```
 
@@ -110,22 +110,46 @@ state in the URL hash), and `App.downloadCSV`.
 
 ## Correlation engine
 
-For each feature × transform × lead (0–365 days) × window (full, 2001–10, 2011–20, 2021–22, 2023–now):
+Two stages. The correlation scan describes how every series moves with the price; the forecasting tests
+decide which series actually carry information about the next price.
 
-- **Transforms** on both sides: `level`, `diff` (day-on-day), `anom` (deseasonalised and detrended), and
-  `yoy` (365-day change, for step series).
-- Pearson and Spearman correlations on pairwise-complete days.
-- **Effective sample size** from both series' autocorrelation up to 120 lags (Pyper & Peterman 1998). Without
-  it, any two persistent series look "significant".
-- **Benjamini–Yekutieli** false-discovery control across all tests. It stays valid when tests are dependent,
-  as they are across leads of one feature.
-- **Granger causality** (daily changes, up to 7 lags) for the 30 strongest leading candidates.
-- **Rolling 365-day correlations** for the 20 strongest predictive features, so you can see whether a
-  relationship is stable.
+**Timing (`analysis/timing.py`).** Every feature is dated by when it was publicly known, before anything is
+computed. A World Bank monthly average counts from 5 days after its month ends, an annual reserves figure from
+180 days after year end, project-derived capacity from 183 days after its commissioning date (year-only dates
+sit at 1 July). Without this, a monthly average stored on the 1st of its month "knows" the rest of the month:
+on the real data that alone produced the European-gas "1-day lead" of r = +0.82.
 
-Validation (`pipeline/tests/run_e2e.py`): in a synthetic world where price = f(previous-day gas, wind, heating
-degree days), the engine recovers gas at exactly a 1-day lead, wind strongly negative and HDD positive. It
-rejects an unrelated random walk (level r = −0.40) and unrelated Brent (level r = −0.46): both get q = 1.0.
+**Correlation scan** (`analysis/correlate.py`), for each feature × transform × lead (0–365 days) × window:
+
+- **Transforms** on both sides, each using only data up to that day: `level`, `diff` (day-on-day), `anom`
+  (minus the trailing 365-day mean and a day-of-year profile estimated from earlier years), `yoy` (365-day
+  change, for step series). Daily series also lose their weekday pattern (weekday means from earlier data).
+- Pearson and Spearman correlations on pairwise-complete days. A test's p-value is the larger of the two, so a
+  few price spikes cannot carry a result alone.
+- **Effective sample size** from both series' autocorrelation up to 120 lags (Pyper & Peterman 1998).
+- **Benjamini–Yekutieli** false-discovery control across all tests (valid under any dependence).
+- **Rolling 365-day correlations** for the 20 strongest leading features.
+
+**Forecasting tests** (`analysis/granger.py`), for every feature, not a pre-selected shortlist:
+
+- At the feature's own frequency: daily series against daily price changes (with weekday dummies); monthly
+  prices, capacity and reserves against the monthly average price.
+- Lag order by BIC on the first 70% of the sample, then one joint test of all the feature's lags.
+- HC3 robust Wald F-test with a wild-bootstrap size correction (heavy tails and the 2021–22 volatility).
+- Augmented Dickey–Fuller check; non-stationary inputs are reported, never called predictive.
+- Benjamini–Yekutieli across all features tested.
+- Out of sample: expanding-window refits on the last 30% of the sample, one-step forecasts, share of squared
+  error removed (`oos_r2`) and the Clark–West test for nested models (`oos_p`), Bonferroni-corrected across
+  the features that passed in sample.
+- Verdict: `predictive` (passes both stages), `in-sample only`, `short history`, `none`, `non-stationary`.
+
+**Validation.** `pipeline/tests/validate_stats.py` checks the timing rules, that every transform ignores future
+data, that a monthly average dated at month start shows a spurious r ≈ 0.7 "lead" that disappears at
+publication dating, that a planted 2-day leader is called predictive while a series that follows the price, one
+sharing only same-day shocks and a random walk are not, and that 200 unrelated series (half sharing the price's
+volatile spell) give 5–9% raw rejections, none after FDR and none predictive. An ordinary F-test rejected 77%
+of the volatile ones. `run_e2e.py` checks the whole pipeline in a synthetic world where price depends on
+previous-day gas, wind and heating degree days.
 
 ## Stage 2 (forecasting) — planned shape
 

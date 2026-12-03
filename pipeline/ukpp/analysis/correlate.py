@@ -3,21 +3,29 @@
 With hundreds of series, naive correlation is guaranteed to "find" things that
 aren't there. The scan therefore:
 
-1. Uses matched transforms on BOTH sides:
+0. Dates every feature by when it was publicly known (timing.py), so a lead of
+   k days only uses information that existed k days before the price.
+1. Uses matched transforms on BOTH sides, all computed from past data only:
      level  — raw levels (shows long-run co-trending; most prone to spuriousness)
      diff   — day-on-day changes (short-run co-movement)
-     anom   — deseasonalised, detrended anomaly (removes trend AND seasonality)
+     anom   — anomaly: minus the trailing 365-day mean and minus a day-of-year
+              profile estimated from earlier years only
      yoy    — 365-day change (for slow step series: capacity, reserves)
-2. Scans lead times (lag_days > 0 = feature measured BEFORE the price: the
-   only kind of relationship that can help forecasting).
+   Daily series also have their weekday pattern removed (weekday means from
+   earlier data), so a shared weekly cycle is not mistaken for a relationship.
+2. Scans lead times (lag_days > 0 = feature known BEFORE the price: the only
+   kind of relationship that can help forecasting).
 3. Adjusts significance for autocorrelation (effective sample size from the
    full autocorrelation of both series, Pyper & Peterman 1998).
-4. Controls the false discovery rate across every test with Benjamini-Yekutieli,
+4. A test counts only if BOTH the Pearson and the rank (Spearman) correlation
+   are significant (p = the larger of the two), so a handful of price spikes
+   cannot carry a result on their own.
+5. Controls the false discovery rate across every test with Benjamini-Yekutieli,
    which stays valid when tests are dependent (same feature, many lags).
-5. Repeats over regime windows (pre-2011, 2011-20, 2021-22 gas crisis, 2023+)
+6. Repeats over regime windows (pre-2011, 2011-20, 2021-22 gas crisis, 2023+)
    so you can see whether a relationship is stable or a one-off.
-6. Runs Granger causality on the strongest stationary candidates.
-7. Computes rolling 365-day correlations for the top features.
+7. Runs Granger tests with out-of-sample checks on every feature (granger.py).
+8. Computes rolling 365-day correlations for the top features.
 """
 from __future__ import annotations
 
@@ -34,6 +42,7 @@ from scipy import stats
 from .. import registry
 from ..ids import series_id
 from ..runlog import log
+from .timing import point_in_time
 
 DEFAULT_LAGS = [0, 1, 2, 3, 5, 7, 14, 21, 30, 60, 90, 180, 365]
 DEFAULT_WINDOWS = {
@@ -49,12 +58,13 @@ ACF_MAX_LAG = 120          # autocorrelation lags used for effective sample size
 
 
 # ---------------------------------------------------------------------- data prep
-def build_panel(lake, start=None) -> tuple[pd.DataFrame, dict]:
-    """Wide daily panel (calendar days) with per-series fill rules applied."""
+def build_panel(lake, start=None, target: str | None = None) -> tuple[pd.DataFrame, dict]:
+    """Wide daily panel (calendar days), every feature dated by when it was known, fill rules applied."""
     lake.restore_registry()
     long = lake.read_daily()
     if long.empty:
         raise SystemExit("lake is empty — run fetch first")
+    long = point_in_time(long, registry.get, keep={target} if target else None)
     wide = long.pivot_table(index="obs_date", columns="series_code", values="value", aggfunc="last")
     wide = wide.sort_index()
     idx = pd.date_range(start or wide.index.min(), wide.index.max(), freq="D")
@@ -63,7 +73,8 @@ def build_panel(lake, start=None) -> tuple[pd.DataFrame, dict]:
     for code in wide.columns:
         sd = registry.get(code)
         fill = sd.fill_method if sd else "none"
-        meta[code] = {"fill": fill, "category": sd.category if sd else "?", "name": sd.name if sd else code}
+        meta[code] = {"fill": fill, "category": sd.category if sd else "?", "name": sd.name if sd else code,
+                      "daily": fill != "ffill"}
         if fill == "ffill":
             wide[code] = wide[code].ffill()
         elif fill == "ffill_limited":
@@ -71,26 +82,44 @@ def build_panel(lake, start=None) -> tuple[pd.DataFrame, dict]:
     return wide, meta
 
 
-def transform(s: pd.Series, how: str) -> pd.Series:
+def remove_weekday(s: pd.Series) -> pd.Series:
+    """Subtract each weekday's mean, estimated from earlier values of the same weekday only."""
+    dow = s.index.dayofweek
+    m = s.groupby(dow).transform(lambda x: x.expanding(min_periods=8).mean().shift(1))
+    return s - m
+
+
+def _seasonal_anomaly(detr: pd.Series) -> pd.Series:
+    """Remove a smoothed day-of-year profile estimated from EARLIER years only (none for the first two)."""
+    out = pd.Series(np.nan, index=detr.index)
+    years = detr.index.year
+    doy = detr.index.dayofyear
+    for y in np.unique(years):
+        past = detr[(years < y)].dropna()
+        if past.index.year.nunique() < 2:
+            continue
+        prof = past.groupby(past.index.dayofyear).mean().reindex(range(1, 367)).interpolate(limit_direction="both")
+        prof = pd.concat([prof.iloc[-15:], prof, prof.iloc[:15]]).rolling(31, center=True).mean().iloc[15:-15]
+        prof.index = range(1, 367)
+        m = years == y
+        out[m] = detr[m].values - prof.reindex(doy[m]).values
+    return out
+
+
+def transform(s: pd.Series, how: str, daily: bool = True) -> pd.Series:
+    """All transforms use only data up to each date. `daily` series also lose their weekday pattern."""
     if how == "level":
         return s
     if how == "diff":
-        return s.diff()
-    if how == "anom":
-        # remove slow trend (centred 365-day mean) then the day-of-year seasonal
-        # profile (smoothed +/-15 days). Descriptive only: uses centred windows.
-        trend = s.rolling(365, center=True, min_periods=180).mean()
-        detr = s - trend
-        if detr.notna().sum() < 730:
-            return detr
-        prof = detr.groupby(detr.index.dayofyear).mean()
-        prof = prof.reindex(range(1, 367)).interpolate(limit_direction="both")
-        prof = pd.concat([prof.iloc[-15:], prof, prof.iloc[:15]]).rolling(31, center=True).mean().iloc[15:-15]
-        prof.index = range(1, 367)
-        return detr - detr.index.dayofyear.map(prof).values
-    if how == "yoy":
+        out = s.diff()
+    elif how == "anom":
+        trend = s.rolling(365, min_periods=180).mean()          # trailing, not centred
+        out = _seasonal_anomaly(s - trend)
+    elif how == "yoy":
         return s - s.shift(365)
-    raise ValueError(how)
+    else:
+        raise ValueError(how)
+    return remove_weekday(out) if daily else out
 
 
 def transforms_for(meta: dict) -> tuple[str, ...]:
@@ -193,13 +222,13 @@ def run(cfg, lake, *args, **kwargs) -> Path:
 
 
 def _run(cfg, lake, target: str = "UK.POWER.MID.BASE", lags=None, windows=None, min_obs: int = 250,
-        top_rolling: int = 20, top_granger: int = 30, categories=None, max_features: int | None = None) -> Path:
+        top_rolling: int = 20, categories=None, max_features: int | None = None) -> Path:
     lags = lags or DEFAULT_LAGS
     windows = windows or DEFAULT_WINDOWS
     run_uid = str(uuid.uuid4())
     run_id = series_id(run_uid)            # 31-bit deterministic id
     started = datetime.utcnow().replace(microsecond=0)
-    panel, meta = build_panel(lake, start=cfg.uk_power_start)
+    panel, meta = build_panel(lake, start=cfg.uk_power_start, target=target)
     if target not in panel:
         raise SystemExit(f"target {target} not in lake")
     feats = [c for c in panel.columns if c != target and not c.startswith(EXCLUDE_PREFIXES)]
@@ -220,8 +249,8 @@ def _run(cfg, lake, target: str = "UK.POWER.MID.BASE", lags=None, windows=None, 
         for tf in transforms_for(meta[f]):
             by_tf.setdefault(tf, []).append(f)
     for tf, cols in by_tf.items():
-        y_all = transform(panel[target], tf)
-        X_all = panel[cols].apply(lambda s: transform(s, tf))
+        y_all = transform(panel[target], tf, meta[target]["daily"])
+        X_all = pd.DataFrame({c: transform(panel[c], tf, meta[c]["daily"]) for c in cols}, index=panel.index)
         for wcode, (ws, we) in windows.items():
             y = y_all.loc[ws:we] if (ws or we) else y_all
             X = X_all.loc[y.index]
@@ -233,7 +262,7 @@ def _run(cfg, lake, target: str = "UK.POWER.MID.BASE", lags=None, windows=None, 
             for lag in lags:
                 r, rs, n = corr_block(y, X, lag, min_obs)
                 n_eff = n_effective(n, acf_y, acf_x)
-                p = p_values(r, n_eff)
+                p = np.maximum(p_values(r, n_eff), p_values(rs, n_eff))   # both must be significant
                 results.append(pd.DataFrame({
                     "feature_code": cols, "transform": tf, "lag_days": lag, "window_code": wcode,
                     "n_obs": n.values, "n_eff": n_eff.values, "pearson_r": r.values, "spearman_r": rs.values,
@@ -251,8 +280,8 @@ def _run(cfg, lake, target: str = "UK.POWER.MID.BASE", lags=None, windows=None, 
                 .drop_duplicates("feature_code").head(top_rolling))
     rolling = []
     for _, b in best.iterrows():
-        y = transform(panel[target], b["transform"])
-        x = transform(panel[b["feature_code"]], b["transform"]).shift(int(b["lag_days"]))
+        y = transform(panel[target], b["transform"], meta[target]["daily"])
+        x = transform(panel[b["feature_code"]], b["transform"], meta[b["feature_code"]]["daily"]).shift(int(b["lag_days"]))
         rc = y.rolling(365, min_periods=200).corr(x)
         try:
             rc = rc.resample("ME").last().dropna()
@@ -263,8 +292,9 @@ def _run(cfg, lake, target: str = "UK.POWER.MID.BASE", lags=None, windows=None, 
                                      "window_days": 365, "obs_date": rc.index.date, "pearson_r": rc.values}))
     rolling = pd.concat(rolling, ignore_index=True) if rolling else pd.DataFrame()
 
-    # ---- Granger causality on stationary transforms
-    granger = _granger(panel, target, res, top_granger, run_id)
+    # ---- Granger tests with out-of-sample checks, every feature at its own frequency
+    from . import granger as granger_mod
+    granger = granger_mod.run(panel, meta, target, feats, run_id, transform)
 
     # ---- write outputs
     out_dir = cfg.reports_dir / "analysis" / run_uid
@@ -275,23 +305,30 @@ def _run(cfg, lake, target: str = "UK.POWER.MID.BASE", lags=None, windows=None, 
     if not rolling.empty:
         rolling.to_parquet(out_dir / "correlation_rolling.parquet", index=False)
     if granger is not None and not granger.empty:
-        granger.to_parquet(out_dir / "granger_result.parquet", index=False)
+        granger.drop(columns=["feature_code"]).to_parquet(out_dir / "granger_result.parquet", index=False)
     # human-readable summary
-    names = {c: meta.get(c, {}).get("name", c) for c in res["feature_code"].unique()}
+    names = {c: meta.get(c, {}).get("name", c) for c in feats}
     top = (res[(res["window_code"] == "full") & (res["q_value"] < 0.05)]
            .assign(abs_r=lambda d: d["pearson_r"].abs(), name=lambda d: d["feature_code"].map(names))
            .sort_values("abs_r", ascending=False))
     top.drop(columns=["run_id", "target_series_id", "feature_series_id"]).head(500).to_csv(
         out_dir / "top_correlations.csv", index=False)
     n_sig = int((res["q_value"] < 0.05).sum())
-    summary = (f"{len(feats)} features, {len(res)} tests, {n_sig} significant at FDR 5%. "
-               f"Strongest predictive (lag>0, non-level): " +
-               "; ".join(f"{names[r.feature_code]} [{r.transform}, lag {r.lag_days}d] r={r.pearson_r:+.2f}"
-                         for r in top[(top["lag_days"] > 0) & (top["transform"] != "level")]
-                         .drop_duplicates("feature_code").head(5).itertuples()))
+    summary = f"{len(feats)} features, {len(res)} correlation tests, {n_sig} significant at FDR 5% (Pearson and rank both). "
+    if granger is not None and not granger.empty:
+        pred = granger[granger["verdict"] == "predictive"].sort_values("oos_r2", ascending=False)
+        ins = int((granger["verdict"] == "in-sample only").sum())
+        unit = {"D": "d", "M": "mo"}
+        summary += (f"Granger: {len(granger)} features tested, {len(pred)} predictive out of sample, {ins} in-sample only. "
+                    + ("Predictive: " + "; ".join(
+                        f"{names.get(r.feature_code, r.feature_code)} [{r.best_lag} {unit[r.freq]} lags, "
+                        f"squared error -{100 * r.oos_r2:.1f}%]" for r in pred.head(6).itertuples())
+                       if len(pred) else "No feature improves out-of-sample forecasts of the price."))
+    else:
+        summary += "Granger: no features could be tested."
     run_meta = {"id": run_id, "run_uid": run_uid, "kind": "correlation_scan", "target_series_id": series_id(target),
                 "params_json": json.dumps({"target": target, "lags": lags, "windows": windows, "min_obs": min_obs,
-                                           "n_features": len(feats)}),
+                                           "n_features": len(feats), "method": "point-in-time, causal transforms, Granger+OOS v2"}),
                 "started_at": started.strftime("%Y-%m-%d %H:%M:%S"),
                 "finished_at": datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"),
                 "status": "ok", "summary": summary[:4000]}
@@ -301,46 +338,3 @@ def _run(cfg, lake, target: str = "UK.POWER.MID.BASE", lags=None, windows=None, 
     lake.save_state(st)
     log.info("correlate: %s", summary)
     return out_dir
-
-
-def _granger_call(fn, data, maxlag):
-    """statsmodels < 0.14 prints unless verbose=False; 0.15 removed the argument."""
-    import contextlib, io
-    try:
-        return fn(data, maxlag=maxlag, verbose=False)
-    except TypeError:
-        with contextlib.redirect_stdout(io.StringIO()):
-            return fn(data, maxlag=maxlag)
-
-
-def _granger(panel, target, res, top_n, run_id) -> pd.DataFrame | None:
-    try:
-        from statsmodels.tsa.stattools import grangercausalitytests
-    except ImportError:
-        log.warning("statsmodels not installed — skipping Granger tests")
-        return None
-    cand = res[(res["window_code"] == "full") & (res["transform"].isin(["diff", "anom"])) & (res["lag_days"] > 0)]
-    cand = (cand.assign(a=cand["pearson_r"].abs()).sort_values("a", ascending=False)
-                .drop_duplicates("feature_code").head(top_n))
-    rows = []
-    y = panel[target].diff()
-    for _, c in cand.iterrows():
-        x = transform(panel[c["feature_code"]], "diff")
-        d = pd.concat([y, x], axis=1).dropna()
-        d = d.iloc[-4000:]                  # cap sample for speed; most recent ~11 years
-        if len(d) < 300:
-            continue
-        try:
-            g = _granger_call(grangercausalitytests, d.values, 7)
-        except Exception as e:  # singular matrices etc.
-            log.debug("granger %s failed: %s", c["feature_code"], e)
-            continue
-        ps = {lag: v[0]["ssr_ftest"][1] for lag, v in g.items()}
-        best = min(ps, key=ps.get)
-        rows.append({"run_id": run_id, "feature_series_id": series_id(c["feature_code"]), "max_lag": 7,
-                     "best_lag": int(best), "f_stat": float(g[best][0]["ssr_ftest"][0]), "p_value": float(ps[best])})
-    if not rows:
-        return None
-    out = pd.DataFrame(rows)
-    out["q_value"] = by_fdr(out["p_value"].values)
-    return out

@@ -19,6 +19,8 @@ App.register({
     const windowSel = h("label", { class: "field" }, "Period");
     const summaryEl = h("p", { class: "note" });
     const tableEl = h("div", {});
+    const grangerEl = h("div", {});
+    let grangerAll = false;
     const search = h("input", { type: "search", placeholder: "Filter by name", value: state.q, "aria-label": "Filter by name" });
     search.addEventListener("input", App.debounce(() => { state.q = search.value; load(); }, 300));
 
@@ -35,14 +37,54 @@ App.register({
           h("label", { class: "field" }, "Category", App.select([["", "All"], ...cats], state.category, (v) => { state.category = v; load(); })),
           h("label", { class: "field grow" }, "Search", search)),
         summaryEl),
-      h("div", { class: "panel" }, tableEl),
+      h("div", { class: "panel" }, h("div", { class: "panel-head" }, h("h3", {}, "Forecasting tests"), h("span", { class: "spacer" }),
+        App.seg([["0", "Significant"], ["1", "All tested"]], "0", (v) => { grangerAll = v === "1"; loadGranger(); })), grangerEl),
+      h("div", { class: "panel" }, h("h3", {}, "Correlations"), tableEl),
       h("details", { class: "panel note" }, h("summary", {}, "How to read this"),
         h("p", {}, "Each row is a series and the lead time at which it moves most with GB baseload power. A positive lead means the series is measured that many days before the price, so it could help forecasting. Same-day relationships describe, they don't predict."),
         h("p", {}, "Transforms are applied to both sides. Daily change and seasonal anomaly strip out shared trends and seasons, so they are the honest test; level correlations between trending series are often spurious."),
-        h("p", {}, "q is the false-discovery-adjusted significance (Benjamini–Yekutieli) after correcting each test's sample size for autocorrelation. Granger shows whether the series' past improves a forecast of the price beyond the price's own past."),
+        h("p", {}, "Every series is dated by when it was published: a monthly average counts from 5 days after its month ends, project capacity from 6 months after its commissioning date. So a lead of k days only uses information that existed k days before the price."),
+        h("p", {}, "q is the false-discovery-adjusted significance (Benjamini–Yekutieli) after correcting each test's sample size for autocorrelation. A correlation counts only if the ordinary and the rank correlation are both significant."),
+        h("p", {}, "Forecasting tests ask whether a series' past improves a forecast of the price beyond the price's own past (Granger), at the series' own frequency, with a volatility-robust test, and then whether that gain holds on the most recent 30% of the data when the model is refitted only on earlier data. Only “predictive” rows pass both. “In-sample only” usually means overfitted or unstable."),
         h("p", {}, "Correlation is not causation. Capacity and reserve series move slowly; treat their correlations as context for long-horizon views.")));
 
+    const VERDICT = { "predictive": ["ok", "Predictive"], "in-sample only": ["warn", "In-sample only"], "short history": ["", "Short history"],
+                      "none": ["", "None"], "non-stationary": ["", "Non-stationary"] };
+    const verdictOf = (g) => g.verdict || (g.q_value < 0.05 ? "in-sample only" : "none");
+    const pill = (g) => { const [cls, txt] = VERDICT[verdictOf(g)] || ["", verdictOf(g)]; return h("span", { class: "pill " + cls }, txt); };
+    const lagTxt = (g) => `${g.best_lag} ${g.freq === "M" ? "mo" : "d"}`;
+
+    async function loadGranger() {
+      App.loading(grangerEl, "Loading tests…");
+      try {
+        const d = await api("drivers.granger", { run: state.run, all: grangerAll ? 1 : 0 });
+        grangerEl.innerHTML = "";
+        const c = d.counts || {};
+        grangerEl.appendChild(h("p", { class: "note" }, `${Object.values(c).reduce((a, b) => a + Number(b), 0)} series tested: ` +
+          ["predictive", "in-sample only", "short history", "none", "non-stationary"].filter((k) => c[k]).map((k) => `${c[k]} ${VERDICT[k][1].toLowerCase()}`).join(", ") + "."));
+        if (!d.rows.length) { grangerEl.appendChild(App.empty("No series passes the in-sample test", "Switch to “All tested” to see every result.")); return; }
+        const tb = h("tbody");
+        d.rows.forEach((g) => tb.appendChild(h("tr", { class: "clickable", tabindex: "0", onclick: () => openFeature(g.feature_series_id),
+            onkeydown: (e) => { if (e.key === "Enter") openFeature(g.feature_series_id); } },
+          h("td", { class: "ellipsis", title: g.code }, g.name),
+          h("td", { class: "nowrap muted" }, g.freq === "M" ? "Monthly" : g.freq === "D" ? "Daily" : "–"),
+          h("td", { class: "num nowrap" }, g.best_lag != null ? lagTxt(g) : "–"),
+          h("td", { class: "num" }, fmt.num(g.f_stat, 1)),
+          h("td", { class: "num" }, fmt.q(g.q_value)),
+          h("td", { class: "num" }, g.oos_r2 == null ? "–" : (100 * g.oos_r2).toFixed(1) + "%"),
+          h("td", { class: "num" }, g.oos_p == null ? "–" : fmt.q(g.oos_p)),
+          h("td", { class: "nowrap" }, g.coef_sum == null ? "–" : g.coef_sum > 0 ? "↑ raises" : "↓ lowers"),
+          h("td", { class: "nowrap" }, pill(g)))));
+        grangerEl.appendChild(h("div", { class: "table-wrap", style: { maxHeight: "40vh" } }, h("table", { class: "data" },
+          h("thead", {}, h("tr", {}, h("th", {}, "Series"), h("th", {}, "Frequency"), h("th", { class: "num" }, "Lags"), h("th", { class: "num" }, "F"),
+            h("th", { class: "num" }, "q"), h("th", { class: "num", title: "Share of the price-only model's squared forecast error removed on the last 30% of the data" }, "Error removed"),
+            h("th", { class: "num", title: "Clark–West test" }, "Out-of-sample p"), h("th", {}, "Direction"), h("th", {}, "Verdict"))), tb)));
+      } catch (e) { App.errorBox(grangerEl, e); }
+    }
+
+    let grangerRun = null;
     async function load() {
+      if (grangerRun !== state.run) { grangerRun = state.run; loadGranger(); }
       App.setParams({ run: state.run, window: state.window !== "full" ? state.window : "", tf: state.transform !== "any" ? state.transform : "",
                       min_lag: state.min_lag, q: state.q_max, r: state.min_abs_r, cat: state.category, search: state.q });
       App.loading(tableEl, "Ranking features…");
@@ -60,7 +102,7 @@ App.register({
       if (!d.rows.length) { tableEl.appendChild(App.empty("No series pass these filters", "Loosen the significance or minimum |r|, or allow same-day relationships.")); return; }
       const tbl = h("table", { class: "data" },
         h("thead", {}, h("tr", {}, h("th", {}, "Series"), h("th", {}, "Category"), h("th", {}, "Transform"), h("th", { class: "num" }, "Lead"),
-          h("th", {}, "Correlation r"), h("th", { class: "num" }, "Rank r"), h("th", { class: "num" }, "q"), h("th", { class: "num" }, "Eff. n"), h("th", {}, "Granger"))));
+          h("th", {}, "Correlation r"), h("th", { class: "num" }, "Rank r"), h("th", { class: "num" }, "q"), h("th", { class: "num" }, "Eff. n"), h("th", {}, "Forecasting test"))));
       const tb = h("tbody");
       d.rows.forEach((r) => {
         const g = r.granger;
@@ -74,7 +116,7 @@ App.register({
           h("td", { class: "num" }, fmt.r(r.spearman_r)),
           h("td", { class: "num" }, fmt.q(r.q_value)),
           h("td", { class: "num" }, fmt.num(r.n_eff, 0)),
-          h("td", { class: "nowrap" }, g ? h("span", { class: "pill " + (g.q_value < 0.05 ? "ok" : "") }, g.q_value < 0.05 ? `yes, ${g.best_lag} d` : "no") : h("span", { class: "muted" }, "–"))));
+          h("td", { class: "nowrap" }, g ? pill(g) : h("span", { class: "muted" }, "–"))));
       });
       tbl.appendChild(tb);
       tableEl.append(h("div", { class: "table-wrap", style: { maxHeight: "64vh" } }, tbl),
@@ -131,8 +173,17 @@ App.register({
             options: { plugins: { legend: { display: false } }, scales: { x: App.timeScale("year"), y: { min: -1, max: 1 } } } });
         }
         if (d.granger) {
-          body.append(h("p", { class: "note" }, `Granger test (daily changes, up to ${d.granger.max_lag} lags): best lag ${d.granger.best_lag} d, F = ${fmt.num(d.granger.f_stat, 1)}, q = ${fmt.q(d.granger.q_value)}. `,
-            d.granger.q_value < 0.05 ? "The series' past carries information about tomorrow's price beyond the price's own history." : "No forecasting information beyond the price's own history at conventional significance."));
+          const g = d.granger, v = verdictOf(g);
+          const freq = g.freq === "M" ? "monthly changes against the monthly average price" : "daily changes";
+          const oos = g.oos_r2 == null ? "Too little data for the out-of-sample check." :
+            `On the most recent ${g.oos_n} ${g.freq === "M" ? "months" : "days"}, adding it ${g.oos_r2 > 0 ? "removed" : "added"} ${Math.abs(100 * g.oos_r2).toFixed(1)}% of the squared forecast error (Clark–West p = ${fmt.q(g.oos_p)}).`;
+          const meaning = { "predictive": "Its past carries information about the next price that the price's own history does not, and that held up out of sample.",
+            "in-sample only": "Significant on the full history but the gain did not hold out of sample: treat it as unproven.",
+            "short history": "Significant on the full history, but there is not yet enough data to confirm it out of sample.",
+            "none": "No forecasting information beyond the price's own history.",
+            "non-stationary": "The inputs failed a stationarity test, so the result can't be interpreted." }[v] || "";
+          body.append(h("div", {}, h("h3", {}, "Forecasting test ", pill(g)),
+            h("p", { class: "note" }, `Granger test on ${freq}${g.best_lag != null ? `, ${lagTxt(g)} of lags` : ""}: F = ${fmt.num(g.f_stat, 1)}, q = ${fmt.q(g.q_value)}. ${oos} ${meaning}`)));
         }
 
         // custom-period lag scan computed live on the server

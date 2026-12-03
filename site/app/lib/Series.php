@@ -39,26 +39,54 @@ final class Series
         return $r;
     }
 
-    /** Daily values with the series' fill rule applied. */
-    public static function daily(array $meta, ?string $from = null, ?string $to = null): array
+    /** Date from which a value was public (mirrors pipeline/ukpp/analysis/timing.py). */
+    public static function availableOn(array $meta, string $date): string
+    {
+        $f = strtoupper((string)($meta['native_freq'] ?? 'D'));
+        $d = new \DateTimeImmutable($date);
+        if ($f === 'M') return $d->modify('last day of this month')->modify('+5 days')->format('Y-m-d');
+        if ($f === 'Q') {
+            $qEnd = (int)(ceil((int)$d->format('n') / 3) * 3);
+            return $d->setDate((int)$d->format('Y'), $qEnd, 1)->modify('last day of this month')->modify('+30 days')->format('Y-m-d');
+        }
+        if ($f === 'A') return $d->modify('+180 days')->format('Y-m-d');
+        if ((int)($meta['source_id'] ?? 0) === 90 && in_array($meta['category'] ?? '', ['capacity', 'reserves'], true)) {
+            return $d->modify('+183 days')->format('Y-m-d');
+        }
+        return $date;
+    }
+
+    /** Daily values with the series' fill rule applied. $pointInTime dates each value by when it was public. */
+    public static function daily(array $meta, ?string $from = null, ?string $to = null, bool $pointInTime = false): array
     {
         $id = (int)$meta['id'];
         $fill = $meta['fill_method'] ?? 'none';
+        $shifted = $pointInTime && self::availableOn($meta, '2001-01-01') !== '2001-01-01';
         $params = [$id];
         $where = 'series_id = ?';
-        if ($from) { $where .= ' AND obs_date >= ?'; $params[] = $from; }
+        // shifted series: fetch from earlier so values published inside the window are included
+        $qFrom = $from && $shifted ? (new \DateTimeImmutable($from))->modify('-400 days')->format('Y-m-d') : $from;
+        if ($qFrom) { $where .= ' AND obs_date >= ?'; $params[] = $qFrom; }
         if ($to)   { $where .= ' AND obs_date <= ?'; $params[] = $to; }
         $st = Db::pdo()->prepare("SELECT obs_date, value FROM observation_daily WHERE $where ORDER BY obs_date");
         $st->execute($params);
         $raw = [];
         while ($r = $st->fetch(\PDO::FETCH_NUM)) {
-            $raw[$r[0]] = (float)$r[1];
+            $raw[$shifted ? self::availableOn($meta, $r[0]) : $r[0]] = (float)$r[1];
+        }
+        if ($shifted) {
+            if ($to) $raw = array_filter($raw, static fn($k) => $k <= $to, ARRAY_FILTER_USE_KEY);
+            if ($from) {
+                $carry = null;
+                foreach ($raw as $k => $v) { if ($k < $from) { $carry = $v; unset($raw[$k]); } }
+                if ($carry !== null && $fill === 'ffill' && !isset($raw[$from])) $raw = [$from => $carry] + $raw;
+            }
         }
         if ($fill === 'none') {
             return $raw;
         }
         // step series: carry in the last value before the window
-        if ($fill === 'ffill' && $from) {
+        if ($fill === 'ffill' && $from && !$shifted) {
             $prev = Db::one('SELECT obs_date, value FROM observation_daily WHERE series_id = ? AND obs_date < ?
                              ORDER BY obs_date DESC LIMIT 1', [$id, $from]);
             if ($prev) {

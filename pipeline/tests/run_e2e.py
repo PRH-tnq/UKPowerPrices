@@ -159,6 +159,13 @@ def check(w: Path):
     print(f"decoy significant tests in diff/anom: {len(sig_decoy)} of {len(decoy_diff)} "
           f"(max |r| {decoy_diff['pearson_r'].abs().max():.3f})")
     assert len(sig_decoy) <= max(1, int(0.05 * len(decoy_diff))), "decoy should not be significant after FDR"
+    # Granger with out-of-sample check: planted next-day gas effect found, decoy not
+    gr = pd.read_parquet(Path(runs[-1]).parent / "granger_result.parquet")
+    gr["code"] = gr["feature_series_id"].map(sid)
+    print(gr.dropna(subset=["code"])[["code", "freq", "best_lag", "q_value", "oos_r2", "oos_p", "verdict"]].to_string(index=False))
+    gv = gr.set_index("code")["verdict"]
+    assert gv.get("UK.GAS.SAP") == "predictive", "planted next-day gas effect should be predictive out of sample"
+    assert gv.get("DECOY.RW") != "predictive", "decoy must not be predictive"
     # project loaders: GOGET reserves must use remaining reserves, not in-place volumes
     pj = pd.read_parquet(w / "lake" / "projects" / "project.parquet")
     g = pj[pj["_src"] == "GEM_GOGET"]
