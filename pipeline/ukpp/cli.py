@@ -246,6 +246,72 @@ def cmd_forecast(args):
     print(f"\nAll scenarios and daily values: {out}")
 
 
+REFRESH_STEPS = [("fetch", "Downloading prices, weather, gas and grid data"),
+                 ("import-files", "Importing files from the inbox"),
+                 ("derive", "Calculating derived series"),
+                 ("news", "Collecting and labelling news"),
+                 ("forecast", "Updating the forecast"),
+                 ("sync", "Sending everything to the database")]
+
+
+def _refresh_status_path(cfg):
+    p = cfg.reports_dir.parent / "run" / "refresh_status.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def cmd_refresh(args):
+    """Every data feed, news, forecast and sync in one go (the portal's Update button runs this).
+    Progress is written to data/run/refresh_status.json for the portal to show."""
+    import json
+    import time as _t
+    from datetime import datetime as _dt
+    cfg = load_config(args.config)
+    path = _refresh_status_path(cfg)
+    now = lambda: int(_t.time())               # epoch seconds: the portal and the pipeline agree on these
+    st = {"state": "running", "started_ts": now(), "updated_ts": now(), "finished_ts": None, "message": "",
+          "steps": [{"name": n, "label": l, "status": "pending", "seconds": None} for n, l in REFRESH_STEPS]}
+    if args.with_correlate:
+        st["steps"].insert(4, {"name": "correlate", "label": "Re-running correlations and forecasting tests",
+                               "status": "pending", "seconds": None})
+
+    def save():
+        st["updated_ts"] = now()
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(st, indent=1), encoding="utf-8")
+        tmp.replace(path)
+
+    save()
+    args.only, args.since, args.full = None, None, False
+    args.backfill, args.dry_run, args.label_all, args.limit = False, False, False, None
+    args.to, args.demand_growth = None, None
+    args.target, args.max_features = "UK.POWER.MID.BASE", None
+    fns = {"fetch": cmd_fetch, "import-files": cmd_import_files, "derive": cmd_derive, "news": cmd_news,
+           "correlate": cmd_correlate, "forecast": cmd_forecast, "sync": cmd_sync}
+    failed = []
+    for step in st["steps"]:
+        step["status"] = "running"
+        save()
+        t0 = _t.time()
+        try:
+            fns[step["name"]](args)
+            step["status"] = "ok"
+        except BaseException as e:                 # keep going: one feed failing must not stop the rest
+            step["status"] = "error"
+            step["error"] = f"{type(e).__name__}: {str(e)[:300]}"
+            failed.append(step["name"])
+            runlog.log.exception("refresh: %s failed", step["name"])
+        step["seconds"] = round(_t.time() - t0, 1)
+        save()
+    st["state"] = "error" if failed else "ok"
+    st["finished_ts"] = now()
+    st["message"] = (f"Finished with errors in: {', '.join(failed)} (details in data/reports/logs/pipeline.log)"
+                     if failed else "All feeds updated")
+    save()
+    if failed:
+        sys.exit(1)
+
+
 def cmd_sync(args):
     cfg, lake, _ = _ctx(args)
     from . import sync
@@ -327,6 +393,9 @@ def main(argv=None):
     p.add_argument("--limit", type=int, help="label at most this many articles")
     p.add_argument("--dry-run", action="store_true", help="collect and show the labelling cost; no API calls")
     p.set_defaults(fn=cmd_news)
+    p = sp.add_parser("refresh", help="update every feed, news and the forecast, then sync (the portal button)")
+    p.add_argument("--with-correlate", action="store_true", help="also re-run the correlation scan (about 4 minutes)")
+    p.set_defaults(fn=cmd_refresh)
     p = sp.add_parser("forecast", help="forecast GB baseload prices (hybrid model, five scenarios)")
     p.add_argument("--to", help="print the forecast to this date (YYYY-MM-DD); runs to 2035 at least")
     p.add_argument("--demand-growth", type=float, help="electricity demand growth per year (default 0.01)")

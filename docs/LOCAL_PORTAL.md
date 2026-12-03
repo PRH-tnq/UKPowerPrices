@@ -122,6 +122,11 @@ Expect `Done: 001_core, 002_projects, 003_analytics`. Running it again prints `N
 
 ## Daily use
 
+- **Update everything:** the **Update all data** button (top of Overview, and on the Forecast page) runs every
+  feed, the news, the forecast and the sync in a minimised window (`pipeline\run_refresh.bat`). The button shows
+  each step as it runs and reloads the page when it finishes. Progress is in `data\run\refresh_status.json` and the
+  output in `data\run\refresh.log`. Only one update runs at a time. To switch the button off, set
+  `"allow_refresh": false` under `portal` in local.settings.json.
 - **Open the portal:** double-click **Start Portal.bat**. Your browser opens `http://127.0.0.1:8088`; press
   Enter in the black window to stop it. If you closed the window instead, run `.\ukpp-local.bat stop`.
 - **Load data:** in `pipeline\config.toml` keep `[sync] mode = "direct"` and `[sync.direct] url = ""`. Then:

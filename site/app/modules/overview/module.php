@@ -52,18 +52,24 @@ return [
             }
             return $out;
         },
+        // Forecasting-test verdicts from the latest run: series whose past improves the price forecast.
         'drivers' => static function (): array {
             $run = Db::one("SELECT id, started_at, summary FROM analysis_run WHERE kind='correlation_scan' AND status='ok'
                             ORDER BY started_at DESC LIMIT 1");
-            if (!$run) return ['run' => null, 'rows' => []];
-            $rows = Db::all("SELECT * FROM (
-                    SELECT c.feature_series_id, s.code, s.name, s.category, c.transform, c.lag_days, c.pearson_r, c.q_value,
-                           ROW_NUMBER() OVER (PARTITION BY c.feature_series_id ORDER BY ABS(c.pearson_r) DESC) rn
-                    FROM correlation_result c JOIN series s ON s.id = c.feature_series_id
-                    WHERE c.run_id = ? AND c.window_code = 'full' AND c.transform IN ('diff','anom')
-                      AND c.lag_days >= 1 AND c.q_value < 0.01 AND s.category <> 'power_price') t
-                WHERE rn = 1 ORDER BY ABS(pearson_r) DESC LIMIT 8", [$run['id']]);
-            return ['run' => $run, 'rows' => $rows];
+            if (!$run) return ['run' => null, 'rows' => [], 'counts' => []];
+            $rows = Db::all("SELECT g.feature_series_id, s.code, s.name, s.category, g.freq, g.best_lag, g.coef_sum,
+                                    g.q_value, g.oos_r2, g.oos_p, g.verdict
+                             FROM granger_result g JOIN series s ON s.id = g.feature_series_id
+                             WHERE g.run_id = ? AND g.verdict IN ('predictive','short history','in-sample only')
+                             ORDER BY FIELD(g.verdict, 'predictive', 'short history', 'in-sample only'),
+                                      g.oos_r2 IS NULL, g.oos_r2 DESC, g.q_value
+                             LIMIT 12", [$run['id']]);
+            // the same price in another unit is not a second driver
+            $sameAs = ['UK.GAS.SAP.GBPMWH' => 'UK.GAS.SAP'];
+            $codes = array_column($rows, 'code');
+            $rows = array_values(array_filter($rows, static fn($r) => !isset($sameAs[$r['code']]) || !in_array($sameAs[$r['code']], $codes, true)));
+            $counts = Db::all('SELECT verdict v, COUNT(*) n FROM granger_result WHERE run_id = ? AND verdict IS NOT NULL GROUP BY verdict', [$run['id']]);
+            return ['run' => $run, 'rows' => array_slice($rows, 0, 8), 'counts' => array_column($counts, 'n', 'v')];
         },
     ],
 ];

@@ -93,7 +93,7 @@ h3 { font-size: 13px; font-weight: 600; }
 }
 .panel-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
 .panel-head .muted { font-size: 12px; }
-.panel-head .spacer { flex: 1; }
+.panel-head .spacer, .toolbar .spacer { flex: 1; }
 .grid { display: grid; gap: 16px; }
 .cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -252,3 +252,9 @@ dl.facts dd { margin: 0; overflow-wrap: anywhere; }
 .kpi.static { cursor: default; }
 .kpi.static:hover { border-color: var(--line); }
 .field.check { flex-direction: row; align-items: center; gap: 6px; align-self: flex-end; padding-bottom: 6px; }
+
+/* "Update all data" */
+.page-actions { display: flex; justify-content: flex-end; margin-bottom: 12px; }
+.refresh-box { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.refresh-msg { max-width: 420px; }
+.btn:disabled { opacity: .6; cursor: progress; }

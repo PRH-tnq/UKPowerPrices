@@ -51,4 +51,11 @@ return [
         'debug'       => (bool)($portal['debug'] ?? true),
     ],
     'modules_disabled' => [],
+    // The portal runs on this PC, so it may start the pipeline ("Update all data" button).
+    'local' => [
+        'project_dir'     => dirname(__DIR__, 3),
+        'refresh_enabled' => (bool)($portal['allow_refresh'] ?? true),
+        // non-Windows only (tests): the shell command to run instead of pipeline/run_refresh.bat
+        'refresh_command' => $portal['refresh_command'] ?? null,
+    ],
 ];

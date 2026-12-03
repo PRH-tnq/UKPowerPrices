@@ -1,5 +1,20 @@
 # Build log
 
+## Update button (3 Dec 2026)
+
+An **Update all data** button on the Overview and Forecast pages runs `python -m ukpp refresh`: fetch, inbox
+files, derived series, news, forecast, sync, in that order. A failing step is recorded and the rest still run.
+The portal starts `pipeline/run_refresh.bat` minimised, independent of the PHP server. That batch file opens the
+tunnel with its own owner, so it never closes the portal's tunnel. Progress goes to `data/run/refresh_status.json`
+as epoch timestamps, so the PC's time zone doesn't matter.
+
+The start request must be a POST carrying an `X-UKPP-Action` header, which another website cannot send. The
+button exists only in the local portal (`local.refresh_enabled`). A run that stops reporting is treated as dead
+after 5 minutes if it never started, or 90 minutes if it was running.
+
+Tested here with the real `refresh` command and stubbed steps: progress shown step by step, a second click while
+running does not start a second run, a failing step is reported, and the page reloads at the end.
+
 ## Forecast and news (3 Dec 2026)
 
 Phil asked to bring the OilForecast approach and its news archive into this project and to forecast GB power

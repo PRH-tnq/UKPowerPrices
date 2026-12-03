@@ -251,11 +251,72 @@
     return '<svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[name] || ICONS.dot) + "</svg>";
   }
 
+  // ------------------------------------------------------------------ "Update all data" button
+  // Starts `python -m ukpp refresh` on this PC and shows its progress. One update runs at a time; every
+  // button on every page shows the same run.
+  const ago = (ts) => { const m = Math.round((Date.now() / 1000 - ts) / 60);
+    return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : fmt.date(new Date(ts * 1000).toISOString()); };
+  function refreshButton() {
+    const btn = h("button", { class: "btn small primary", type: "button" }, "Update all data");
+    const msg = h("span", { class: "muted tiny refresh-msg", role: "status", "aria-live": "polite" });
+    const box = h("div", { class: "refresh-box" }, btn, msg);
+    let timer = null;
+    function show(s) {
+      const steps = s.steps || [];
+      const i = steps.findIndex((x) => x.status === "running");
+      if (s.state === "disabled") { box.hidden = true; return false; }
+      if (s.state === "starting" || s.state === "running") {
+        btn.disabled = true;
+        btn.textContent = "Updating…";
+        msg.textContent = i >= 0 ? `Step ${i + 1} of ${steps.length}: ${steps[i].label}` : (s.message || "Starting…");
+        return true;
+      }
+      btn.disabled = false;
+      btn.textContent = "Update all data";
+      if (s.state === "ok") msg.textContent = `Last updated ${ago(s.finished_ts)}`;
+      else if (s.state === "error") {
+        const bad = steps.filter((x) => x.status === "error").map((x) => x.label);
+        msg.textContent = (bad.length ? `Last update had problems: ${bad.join("; ")}. ` : "") + (s.message || "");
+        msg.title = steps.filter((x) => x.error).map((x) => `${x.name}: ${x.error}`).join("\n");
+      } else msg.textContent = "";
+      return false;
+    }
+    async function poll(wasRunning) {
+      try {
+        const s = await api("refresh.status");
+        const running = show(s);
+        if (running) { timer = setTimeout(() => poll(true), 4000); return; }
+        if (wasRunning && s.state === "ok") { msg.textContent = "Updated. Reloading…"; setTimeout(() => location.reload(), 1200); }
+      } catch (e) { msg.textContent = e.message; btn.disabled = false; }
+    }
+    btn.addEventListener("click", async () => {
+      btn.disabled = true;
+      msg.textContent = "Starting…";
+      try { show(await apiPost("refresh.start")); poll(true); }
+      catch (e) { msg.textContent = e.message; btn.disabled = false; }
+    });
+    poll(false);
+    // stop polling when the page is left
+    const obs = new MutationObserver(() => { if (!document.body.contains(box)) { clearTimeout(timer); obs.disconnect(); } });
+    obs.observe(document.body, { childList: true, subtree: true });
+    return box;
+  }
+
+  async function apiPost(route, body) {
+    const res = await fetch("api.php?r=" + encodeURIComponent(route), { method: "POST", credentials: "same-origin",
+      headers: { Accept: "application/json", "Content-Type": "application/json", "X-UKPP-Action": route.split(".")[0] },
+      body: JSON.stringify(body || {}) });
+    let js;
+    try { js = await res.json(); } catch (e) { throw new Error(`Server returned ${res.status} without JSON`); }
+    if (!js.ok) throw new Error(js.error || "Request failed");
+    return js.data;
+  }
+
   // ------------------------------------------------------------------ shared metadata
   let metaPromise = null;
   function meta() { if (!metaPromise) metaPromise = api("meta.info"); return metaPromise; }
 
   window.App = { BOOT, h, $, debounce, fmt, api, chart, timeScale, zoomOpts, PALETTE, TECH_COLORS, cssVar, chartDefaults,
                  seriesPicker, seg, select, rbar, rval, drawer, loading, errorBox, empty, downloadCSV,
-                 register, route, go, setParams, parseHash, icon, meta, modules };
+                 register, route, go, setParams, parseHash, icon, meta, modules, refreshButton, apiPost };
 })();

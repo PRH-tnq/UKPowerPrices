@@ -5,8 +5,13 @@ App.register({
     const { h, fmt, api } = App;
     const latest = await api("forecast.latest");
     if (!latest.run) {
-      view.appendChild(h("div", { class: "panel" }, App.empty("No forecast yet",
-        "Run python -m ukpp forecast, then python -m ukpp sync. The daily run does both.")));
+      view.append(h("div", { class: "page-actions" }, App.refreshButton()), h("div", { class: "panel" }, App.empty("No forecast yet",
+        "Press Update all data, or run python -m ukpp forecast and then python -m ukpp sync.")));
+      return;
+    }
+    if (!latest.range || !latest.range.last) {
+      view.append(h("div", { class: "page-actions" }, App.refreshButton()), h("div", { class: "panel" }, App.empty("The latest forecast has no data in the database",
+        "Run python -m ukpp sync (or press Update all data).")));
       return;
     }
     const run = latest.run;
@@ -38,7 +43,9 @@ App.register({
           h("label", { class: "field" }, "Forecast to", dateIn),
           h("div", { class: "field" }, "Quick", quick),
           h("label", { class: "field" }, "Scenario", App.select(Object.entries(SCEN), st.scenario, (v) => { st.scenario = v; load(); })),
-          h("label", { class: "field check" }, cmp, " Compare scenarios")),
+          h("label", { class: "field check" }, cmp, " Compare scenarios"),
+          h("span", { class: "spacer" }),
+          h("div", { class: "field" }, "Data", App.refreshButton())),
         h("p", { class: "note" }, `Forecast made ${fmt.date(run.started_at)} from prices to ${fmt.date(run.as_of)}. `, run.summary || "")),
       headline,
       h("div", { class: "panel" }, h("div", { class: "panel-head" }, h("h2", {}, "GB baseload price (GBP/MWh)"),
