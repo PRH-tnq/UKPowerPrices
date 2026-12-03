@@ -4,6 +4,8 @@ REM Progress: ..\data\run\refresh_status.json   Output: ..\data\run\refresh.log
 
 set CONDA_ENV=ukpp
 set PYTHONIOENCODING=utf-8
+REM The portal sets UKPP_CONFIG to its PHP settings file; the pipeline must use its own config.toml.
+set UKPP_CONFIG=
 cd /d "%~dp0"
 
 call "%USERPROFILE%\anaconda3\Scripts\activate.bat" %CONDA_ENV% 2>nul

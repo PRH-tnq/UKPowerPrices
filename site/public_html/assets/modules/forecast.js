@@ -138,13 +138,25 @@ App.register({
           const o = out.get(k) || { n: 0, v: r.slice(1).map(() => 0) }; o.n++; r.slice(1).forEach((x, i) => (o.v[i] += x)); out.set(k, o); }
         return [...out.entries()].map(([k, o]) => [k, ...o.v.map((x) => x / o.n)]);
       };
-      const hist = agg(s.history), fc = agg(s.forecast);
+      // Beyond 90 days the daily values are a monthly level x a weekday factor; chart a centred 7-day average there so
+      // the weekly cycle doesn't hide the trend (the daily figures are unchanged in the CSV download and tables).
+      const SMOOTH_AFTER = 90;
+      const smooth = (rows) => {
+        const t0 = Date.parse(s.as_of + "T00:00:00Z"), n = rows.length;
+        return rows.map((r, i) => {
+          if ((Date.parse(r[0] + "T00:00:00Z") - t0) / 864e5 <= SMOOTH_AFTER || n < 7) return r;
+          let lo = Math.max(0, i - 3); const hi = Math.min(n, lo + 7); lo = hi - 7;   // always a full week, also at the end
+          const w = rows.slice(lo, hi);
+          return [r[0], ...r.slice(1).map((_, j) => w.reduce((a, x) => a + x[j + 1], 0) / 7)];
+        });
+      };
+      const hist = agg(s.history), fc = agg(smooth(s.forecast));
       const col = SCOL[st.scenario];
       const ds = [
         { label: "Actual", data: hist.map((r) => ({ x: r[0], y: r[1] })), borderColor: App.cssVar("--ink") || "#333", borderWidth: 1.2, pointRadius: 0 },
         { label: "90%", data: fc.map((r) => ({ x: r[0], y: r[3] })), borderColor: "transparent", backgroundColor: col + "26", fill: "+1", pointRadius: 0 },
         { label: "10%", data: fc.map((r) => ({ x: r[0], y: r[1] })), borderColor: "transparent", pointRadius: 0, fill: false },
-        { label: SCEN[st.scenario] + " median", data: fc.map((r) => ({ x: r[0], y: r[2] })), borderColor: col, borderWidth: 2, pointRadius: 0 },
+        { label: SCEN[st.scenario] + " median (7-day average after 90 days)", data: fc.map((r) => ({ x: r[0], y: r[2] })), borderColor: col, borderWidth: 2, pointRadius: 0 },
       ];
       if (st.compare) {
         const by = {};
