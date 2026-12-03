@@ -15,7 +15,7 @@ App.register({
             h("span", { class: "muted" }, "Weekly averages. Ctrl+scroll to zoom, drag to pan.")),
           mainChart),
         h("div", { class: "panel" },
-          h("div", { class: "panel-head" }, h("h2", {}, "Forecasting drivers"),
+          h("div", { class: "panel-head" }, h("h2", {}, "Strongest leading indicators"),
             h("span", { class: "spacer" }), h("a", { href: "#/drivers", class: "btn small" }, "All drivers")),
           drivers, counts)));
 
@@ -75,33 +75,14 @@ App.register({
       drivers.appendChild(App.empty("No correlation run yet", "Run python -m ukpp correlate, then sync."));
       return;
     }
-    const tested = Object.values(d.counts || {}).reduce((a, b) => a + Number(b), 0);
-    if (!tested) {
-      drivers.appendChild(App.empty("No forecasting tests in this run", "Run python -m ukpp correlate with the current version, then sync."));
-      return;
-    }
-    const VERDICT = { "predictive": ["ok", "Predictive"], "short history": ["", "Short history"], "in-sample only": ["warn", "In-sample only"] };
-    if (!d.rows.length) {
-      drivers.appendChild(App.empty("No series passes yet", `${tested} series tested; none improves the price forecast.`));
-    } else {
-      const tbl = h("table", { class: "data", style: { tableLayout: "fixed" } }, h("thead", {}, h("tr", {}, h("th", {}, "Series"),
-        h("th", { class: "num", style: { width: "108px" }, title: "Share of the squared one-step forecast error removed on the most recent 30% of the data" }, "Error removed"))));
-      const tb = h("tbody");
-      d.rows.forEach((r) => {
-        const [cls, txt] = VERDICT[r.verdict] || ["", r.verdict];
-        tb.appendChild(h("tr", { class: "clickable", onclick: () => App.go("drivers", { feature: r.feature_series_id }) },
-          h("td", { class: "ellipsis", title: r.name }, r.name,
-            h("div", { class: "tiny muted" }, `${r.coef_sum == null ? "" : r.coef_sum > 0 ? "↑ raises price · " : "↓ lowers price · "}` +
-              `${r.freq === "M" ? "monthly" : "daily"}, ${r.best_lag} ${r.freq === "M" ? "mo" : "d"} of lags`)),
-          h("td", { class: "num nowrap" }, r.oos_r2 == null ? "–" : (100 * r.oos_r2).toFixed(1) + "%",
-            h("div", {}, h("span", { class: "pill " + cls }, txt)))));
-      });
-      tbl.appendChild(tb);
-      drivers.appendChild(h("div", { class: "table-wrap" }, tbl));
-    }
-    const c = d.counts || {};
-    drivers.appendChild(h("p", { class: "note" },
-      `Series whose past improves a forecast of the next price beyond the price's own history, confirmed on the most recent 30% of the data (Granger test with out-of-sample check). ${c["predictive"] || 0} of ${tested} series pass. Run of `,
-      fmt.date(d.run.started_at), "."));
+    const tbl = h("table", { class: "data" }, h("thead", {}, h("tr", {}, h("th", {}, "Series"), h("th", { class: "num" }, "Lead"), h("th", {}, "r"))));
+    const tb = h("tbody");
+    d.rows.forEach((r) => tb.appendChild(h("tr", { class: "clickable", onclick: () => App.go("drivers", { feature: r.feature_series_id }) },
+      h("td", { class: "ellipsis", title: r.name }, r.name, h("div", { class: "tiny muted" }, fmt.label(r.transform))),
+      h("td", { class: "num nowrap" }, r.lag_days + " d"),
+      h("td", { class: "nowrap" }, App.rval(r.pearson_r), " ", App.rbar(r.pearson_r)))));
+    tbl.appendChild(tb);
+    drivers.appendChild(h("div", { class: "table-wrap" }, tbl));
+    drivers.appendChild(h("p", { class: "note" }, "Day-on-day changes and seasonal anomalies only, measured before the price moves; significant after false-discovery control. Run of ", fmt.date(d.run.started_at), "."));
   },
 });
