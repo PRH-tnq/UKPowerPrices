@@ -66,7 +66,7 @@ class SynthHttp:
     def __init__(self):
         self.calls = 0
 
-    def get(self, url, params=None, cache=False, timeout=60, as_json=True):
+    def get(self, url, params=None, cache=False, timeout=60, as_json=True, headers=None):
         self.calls += 1
         params = params or {}
         if "fredgraph.csv" in url:
@@ -93,6 +93,10 @@ class SynthHttp:
         if "archive-api.open-meteo" in url:
             return self._meteo(params)
         raise RuntimeError(f"SynthHttp: unmocked {url}")
+
+    def post_json(self, url, body, timeout=120, headers=None):
+        # National Gas is not part of the synthetic world (tests/test_sources.py covers it offline)
+        raise RuntimeError(f"SynthHttp: unmocked POST {url}")
 
     def get_once(self, url, params=None, timeout=20, as_json=True):
         if getattr(self, "fred_hangs", False) and "fredgraph" in url:

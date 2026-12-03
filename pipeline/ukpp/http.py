@@ -37,7 +37,7 @@ class Http:
         self._last = time.monotonic()
 
     def get(self, url: str, params: dict | None = None, cache: bool = False, timeout: int = 60,
-            as_json: bool = True):
+            as_json: bool = True, headers: dict | None = None):
         key = None
         if cache and self.cache_dir:
             key = hashlib.sha1((url + json.dumps(params or {}, sort_keys=True)).encode()).hexdigest()
@@ -46,12 +46,19 @@ class Http:
                 raw = path.read_bytes()
                 return json.loads(raw) if as_json else raw
         self._wait()
-        r = self.s.get(url, params=params, timeout=timeout)
+        r = self.s.get(url, params=params, timeout=timeout, headers=headers)
         r.raise_for_status()
         if key:
             self.cache_dir.mkdir(parents=True, exist_ok=True)
             (self.cache_dir / f"{key}.cache").write_bytes(r.content)
         return r.json() if as_json else r.content
+
+    def post_json(self, url: str, body: dict, timeout: int = 120, headers: dict | None = None):
+        """POST a JSON body (retried like GET) and return the decoded JSON."""
+        self._wait()
+        r = self.s.post(url, json=body, timeout=timeout, headers={"Content-Type": "application/json", **(headers or {})})
+        r.raise_for_status()
+        return r.json()
 
     def get_once(self, url: str, params: dict | None = None, timeout: int = 20, as_json: bool = True):
         """One attempt, no retries — for sources that can hang without answering (FRED from some

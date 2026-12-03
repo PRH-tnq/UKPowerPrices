@@ -17,6 +17,12 @@ uk_power_start = "2001-03-27" # NETA go-live: first GB market-index data
 # Needed for Brent, WTI and Henry Hub (free, emailed in minutes): https://www.eia.gov/opendata/register.php
 # Without it the pipeline tries FRED, which does not answer from every network.
 eia = ""
+# Optional, free. European day-ahead power prices (France, Netherlands, Belgium, Germany, Norway, Denmark,
+# Ireland): register at https://transparency.entsoe.eu, then email transparency@entsoe.eu with the subject
+# "Restful API access"; the token appears under My Account Settings.
+entsoe = ""
+# Optional, free. European gas storage (EU, Germany, Netherlands, GB): register at https://agsi.gie.eu
+gie = ""
 
 [sources]
 # Optional: pin the World Bank monthly workbook if the automatic link discovery ever fails.

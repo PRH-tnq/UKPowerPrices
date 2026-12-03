@@ -60,10 +60,14 @@ def cmd_probe(args):
     print("Elexon Insights:")
     for name, status, detail in elexon.probe(http, lake):
         print(f"  [{status:5}] {name}: {detail[:160]}")
-    from .fetchers import ecb, eia, worldbank
+    from .fetchers import agsi, ecb, eia, entsoe, nationalgas, neso, worldbank
     for label, fn in (("EIA", lambda: eia.probe(http, cfg.get("api_keys", "eia", default=""))),
                       ("ECB FX", lambda: ecb.probe(http)),
-                      ("World Bank", lambda: worldbank.probe(http, cfg))):
+                      ("World Bank", lambda: worldbank.probe(http, cfg)),
+                      ("National Gas", lambda: nationalgas.probe(http, cfg)),
+                      ("NESO demand", lambda: neso.probe(http)),
+                      ("ENTSO-E", lambda: entsoe.probe(http, cfg.get("api_keys", "entsoe", default=""))),
+                      ("GIE AGSI+", lambda: agsi.probe(http, cfg.get("api_keys", "gie", default="")))):
         try:
             status, detail = fn()
         except Exception as e:
@@ -101,7 +105,7 @@ def cmd_probe(args):
 
 def cmd_fetch(args):
     cfg, lake, http = _ctx(args)
-    from .fetchers import ecb, eia, elexon, fred, openmeteo, worldbank
+    from .fetchers import agsi, ecb, eia, elexon, entsoe, fred, nationalgas, neso, openmeteo, worldbank
     start = date.fromisoformat(args.since) if args.since else cfg.start_date
     end = date.today() - timedelta(days=1)
     pstart = max(start, cfg.uk_power_start)
@@ -125,6 +129,12 @@ def cmd_fetch(args):
         ("elexon_system_prices", 1, lambda: elexon.fetch_system_prices(http, lake, pstart, end)),
         ("openmeteo", registry.SOURCE_ID["OPENMETEO"], lambda: openmeteo.fetch(http, lake, cfg, start, end)),
         ("eia_products", registry.SOURCE_ID["EIA"], lambda: eia.fetch_spot(http, lake, key, start)),
+        ("nationalgas", registry.SOURCE_ID["NGT"], lambda: nationalgas.fetch(http, lake, cfg, start, end)),
+        ("neso_demand", registry.SOURCE_ID["NESO"], lambda: neso.fetch(http, lake, start)),
+        ("entsoe_prices", registry.SOURCE_ID["ENTSOE"],
+         lambda: entsoe.fetch(http, lake, cfg.get("api_keys", "entsoe", default=""), start, end)),
+        ("gie_storage", registry.SOURCE_ID["GIE_AGSI"],
+         lambda: agsi.fetch(http, lake, cfg.get("api_keys", "gie", default=""), start, end)),
     ]
     for name, sid, fn in jobs:
         if only and not any(name.startswith(o) for o in only):

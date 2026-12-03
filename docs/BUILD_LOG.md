@@ -1,5 +1,28 @@
 # Build log
 
+## New sources: National Gas, NESO, ENTSO-E, GIE AGSI+ (3 Dec 2026)
+
+Phil asked for the National Gas data and any other reliable sources that could move GB power prices.
+
+| Source | Why it matters | Key |
+|---|---|---|
+| National Gas Data Portal | Gas burnt in power stations, SMP prices, NTS demand, LNG, storage and gas interconnector flows, from early 2021 (the API keeps about five years, so it does not extend SAP before 2018) | none |
+| NESO historic demand | Net flows on every power interconnector from 2001 (Elexon has imports only, from 2016), embedded wind and solar, national demand from 2001 | none |
+| ENTSO-E day-ahead prices | Continental, Nordic and Irish prices set the direction of interconnector flows | free token |
+| GIE AGSI+ storage | European storage levels drive the gas price that sets GB power | free key |
+
+Also found and fixed: the ONS SAP workbook is in p/kWh (the importer assumed p/therm, a factor of 29.3). It
+now reads the unit from the sheet title.
+
+Not verified here: the build environment cannot reach any of these APIs. The parsers were written to the
+providers' documentation and tested offline (`tests/test_sources.py`) on documented response shapes,
+including revised values, every NESO date style, omitted repeated ENTSO-E prices, 15-minute periods and
+paging. National Gas publication ids are looked up by name in its catalogue; `python -m ukpp probe` on the
+PC prints which entry each series matched.
+
+Considered and left out: UK and EU carbon prices and TTF/NBP forward prices (no free, reliable daily source;
+they can be imported as CSV through `[[manual_series]]` from a licensed feed).
+
 ## Correlation and forecasting tests made rigorous (3 Dec 2026)
 
 Phil asked for the analysis to be as rigorous as possible. Problems found in the first real run, and fixes:

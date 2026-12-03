@@ -50,10 +50,13 @@ final class Series
             return $d->setDate((int)$d->format('Y'), $qEnd, 1)->modify('last day of this month')->modify('+30 days')->format('Y-m-d');
         }
         if ($f === 'A') return $d->modify('+180 days')->format('Y-m-d');
-        if ((int)($meta['source_id'] ?? 0) === 90 && in_array($meta['category'] ?? '', ['capacity', 'reserves'], true)) {
+        $src = (int)($meta['source_id'] ?? 0);
+        if ($src === 90 && in_array($meta['category'] ?? '', ['capacity', 'reserves'], true)) {
             return $d->modify('+183 days')->format('Y-m-d');
         }
-        return $date;
+        // daily series published after their day: SAP +1, National Gas allocations +2, NESO +1, GIE AGSI+ +1
+        $delay = [5 => 1, 25 => 2, 26 => 1, 28 => 1][$src] ?? 0;
+        return $delay ? $d->modify("+$delay days")->format('Y-m-d') : $date;
     }
 
     /** Daily values with the series' fill rule applied. $pointInTime dates each value by when it was public. */

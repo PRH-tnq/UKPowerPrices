@@ -12,9 +12,17 @@ Automatic sources are fetched by `python -m ukpp fetch`. File sources are downlo
 | European Central Bank | GBP/USD (derived), EUR/USD, GBP/EUR daily reference rates | 1999 → | ECB reuse policy, attribution |
 | World Bank Pink Sheet | European gas, Japan LNG, US gas, Australian and South African coal (monthly) | 1960 → | CC BY 4.0 |
 | Open-Meteo ERA5 | GB population-weighted temperature, heating degree days, offshore wind speed at 100 m and a wind power index, solar irradiance | 1995 → (lags ~5 days) | CC BY 4.0 |
+| National Gas Transmission Data Portal (REST API, no key) | GB gas System Average Price (SAP) and System Marginal Buy/Sell prices; NTS demand; gas delivered to power stations; LNG imports; storage in/out; gas interconnector imports/exports. Publication ids are found by name in the catalogue (`probe` shows the matches) | About the last five years (early 2021 →); SAP before that comes from the ONS file (2018 →) | National Gas data portal terms, attribution |
+| NESO Data Portal, Historic Demand Data (no key) | National and transmission demand; embedded (distribution-connected) wind and solar output and capacity; pumped-storage pumping; Scotland–England transfer; **net** flow on every power interconnector (import +) | 2001 → | NESO Open Data Licence |
+| ENTSO-E Transparency Platform (free token, optional) | Day-ahead power prices: France, Netherlands, Belgium, Germany, Norway (NO2), Denmark (DK1), Ireland (SEM) | 2015 → (Ireland 2018 →) | ENTSO-E terms, attribution |
+| GIE AGSI+ (free key, optional) | Gas storage fullness, stock and net withdrawal: EU, Germany, Netherlands, GB | 2011 → | GIE terms, attribution |
 | FRED (fallback only) | Brent, WTI, Henry Hub when no EIA key is set. From some networks FRED never answers; the pipeline gives up after one 30-second attempt | — | Public domain |
 
-Run `python -m ukpp probe` to confirm each endpoint. A few Elexon datasets are tried in several documented
+Run `python -m ukpp probe` to confirm each endpoint. For ENTSO-E and AGSI+, put the free key in `config.toml`
+`[api_keys]` (`entsoe`, `gie`); without one those jobs are skipped.
+
+**When values count as known** (used by the analysis, `analysis/timing.py`): SAP one day after its gas day,
+National Gas allocations two days after, NESO and AGSI+ one day after, everything else on its own day. A few Elexon datasets are tried in several documented
 forms; the first that answers is remembered.
 
 ## Files you download
