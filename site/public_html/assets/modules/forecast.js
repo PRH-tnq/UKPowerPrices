@@ -77,9 +77,15 @@ App.register({
       if (run.demand_growth !== undefined) rows.push(["Electricity demand", `Grows ${fmt.num(100 * run.demand_growth, 1)}% a year`]);
       for (const [g, n] of Object.entries(cap)) {
         const techs = Object.entries(n).filter(([k, v]) => v && typeof v === "object" && v.p_build_consented !== undefined);
-        const txt = techs.map(([t, v]) => v.p_build_consented === null
-          ? `${fmt.label(t)}: units open and close on the estimated dates in the project database (e.g. Hinkley Point C, AGR closures); other projects at assumed rates`
-          : `${fmt.label(t)}: ${fmt.num(100 * v.p_build_consented, 0)}% of consented capacity built, ${fmt.num(v.lag_approved_to_online_y, 1)} yrs consent to operation`).join("; ");
+        const bySize = Object.entries(n.by_size || {}).filter(([k, v]) => v.n_cohort >= 20);
+        const floors = Object.entries(n.very_large_min_lag_y || {}).map(([t, y]) => `${fmt.label(t)} 100 MW+: at least ${fmt.num(y, 1)} yrs`);
+        const txt = bySize.length
+          ? "By project size (capacity-weighted, from your REPD history): " + bySize.map(([k, v]) =>
+              `${fmt.label(k)}: ${fmt.num(100 * v.p_build_consented, 0)}% built, ${fmt.num(v.lag_approved_to_online_y, 1)} yrs consent to operation`).join("; ")
+            + (floors.length ? `. Floors: ${floors.join("; ")}` : "")
+          : techs.map(([t, v]) => v.p_build_consented === null
+            ? `${fmt.label(t)}: units open and close on the estimated dates in the project database (e.g. Hinkley Point C, AGR closures); other projects at assumed rates`
+            : `${fmt.label(t)}: ${fmt.num(100 * v.p_build_consented, 0)}% of consented capacity built, ${fmt.num(v.lag_approved_to_online_y, 1)} yrs consent to operation`).join("; ");
         rows.push([`${fmt.label(g)} build-out`, (txt ? txt + ". " : "") + (n.pace_limit_mw_per_year ? `At most ${fmt.mw(n.pace_limit_mw_per_year)} a year (1.5x the record year).` : "")]);
       }
       return h("details", { class: "panel note" }, h("summary", {}, "Assumptions and method"),

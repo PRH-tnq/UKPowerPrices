@@ -17,7 +17,10 @@ Removals: operating projects with an estimated decommissioning date (e.g. the AG
 Pace: whatever the pipeline implies, no year adds more than 1.5x the largest year of additions on record
 (1x in the slow-build scenario, 2x in the fast one); the rest queues for later years.
 
-Every probability and lag is computed from the user's own REPD history and printed in the forecast run.
+Every probability and lag is computed from the user's own REPD history, separately for projects under 5 MW,
+5-30 MW and 30 MW+, as capacity-weighted medians (so the many small rooftop and FiT-era schemes, which were
+built within months, do not set the pace for large farms). Projects of 100 MW+ hardly appear in the history,
+so their consent-to-operation time has a floor (3 years for solar, 4.5 for onshore wind).
 """
 from __future__ import annotations
 
@@ -51,9 +54,36 @@ def _first(m, milestone, estimate=None):
     return x.groupby("project_id")["d"].min()
 
 
-def history_stats(p, m, techs) -> dict:
-    """Build probabilities and lags from projects decided 2010-2018 (old enough to have been built)."""
+SIZE_BANDS = [(0, 5, "under 5 MW"), (5, 30, "5-30 MW"), (30, np.inf, "30 MW and over")]
+# Projects of 100 MW+ are almost absent from the 2010-2020 history (one solar farm), but today's consented
+# solar pipeline is mostly such farms (national infrastructure consents, long grid-connection queues).
+# Their consent-to-operation time is not allowed below these floors (years). An assumption, not a measurement.
+VERY_LARGE_MW = 100
+VERY_LARGE_MIN_LAG_Y = {"solar_pv": 3.0, "wind_onshore": 4.5}
+
+
+def _wmedian(values: pd.Series, weights: pd.Series) -> float:
+    """Capacity-weighted median, so one 50 MW farm counts as much as fifty 1 MW rooftops."""
+    v = pd.DataFrame({"v": values, "w": weights}).dropna()
+    v = v[v["w"] > 0].sort_values("v")
+    if v.empty:
+        return np.nan
+    c = v["w"].cumsum()
+    return float(v.loc[c >= v["w"].sum() / 2, "v"].iloc[0])
+
+
+def band_of(mw: float) -> str:
+    for lo, hi, name in SIZE_BANDS:
+        if lo <= (mw or 0) < hi:
+            return name
+    return SIZE_BANDS[-1][2]
+
+
+def history_stats(p, m, techs, mw_lo: float = 0, mw_hi: float = np.inf) -> dict:
+    """Probabilities and lags from projects decided 2010-2018 (old enough to have been built), for projects
+    of mw_lo-mw_hi MW. All lags are capacity-weighted medians."""
     q = p[p["technology"].isin(techs)].set_index("id")
+    q = q[(q["mw"] >= mw_lo) & (q["mw"] < mw_hi)]
     appr, start, comm = _first(m, "planning_approved"), _first(m, "construction_start"), _first(m, "commissioned", 0)
     refused, subm = _first(m, "planning_refused"), _first(m, "planning_submitted")
     built = q["status"].isin(["operating", "retired", "mothballed"])
@@ -65,7 +95,7 @@ def history_stats(p, m, techs) -> dict:
     started = s.between("2010-01-01", "2021-12-31")
     p_finish = float(mw[started & built].sum() / max(mw[started].sum(), 1)) if started.sum() > 10 else np.nan
     c = comm.reindex(q.index)
-    lag_ac = ((c - a).dt.days / 365.25)[cohort & c.notna()]
+    lag_ac = ((c - a).dt.days / 365.25)[cohort & c.notna() & built & (c > a - pd.Timedelta(days=180))]
     lag_sc = ((c - s).dt.days / 365.25)[s.notna() & c.notna() & (c > s)]
     sub = subm.reindex(q.index)
     decided = sub.between("2010-01-01", "2020-12-31") & (a.notna() | refused.reindex(q.index).notna())
@@ -81,10 +111,10 @@ def history_stats(p, m, techs) -> dict:
         return float(cm[(ct > age)].sum() / alive.sum())
     age_curve = {k: p_given_age(k) for k in (0, 1, 2, 3, 4, 5, 6, 8, 10)} if cohort.sum() > 20 else {}
     return {"p_build_consented": p_build, "p_finish_started": p_finish, "p_approve": p_approve, "p_by_age": age_curve,
-            "lag_approved_to_online_y": float(lag_ac.median()) if len(lag_ac) > 10 else np.nan,
-            "lag_start_to_online_y": float(lag_sc.median()) if len(lag_sc) > 10 else np.nan,
-            "lag_submitted_to_approved_y": float(lag_sa.median()) if len(lag_sa) > 10 else np.nan,
-            "n_cohort": int(cohort.sum())}
+            "lag_approved_to_online_y": _wmedian(lag_ac, mw) if len(lag_ac) > 10 else np.nan,
+            "lag_start_to_online_y": _wmedian(lag_sc, mw) if len(lag_sc) > 10 else np.nan,
+            "lag_submitted_to_approved_y": _wmedian(lag_sa, mw) if len(lag_sa) > 10 else np.nan,
+            "n_cohort": int(cohort.sum()), "n_built_with_dates": int(len(lag_ac))}
 
 
 PACE = {1.0: 1.5, 0.5: 1.0, 1.25: 2.0}     # build_factor -> multiple of the record year allowed
@@ -121,14 +151,21 @@ def capacity_paths(lake, months: pd.DatetimeIndex, build_factor: float = 1.0) ->
         q = p[p["technology"].isin(techs) & (p["primary_source_id"] == src)].set_index("id")
         qm = m[m["project_id"].isin(q.index)]
         group_st = history_stats(q.reset_index(), qm, techs)
-        stats_by_tech = {}
-        for t in techs:                       # per technology where the history is large enough
-            st_t = history_stats(q.reset_index(), qm, [t])
-            stats_by_tech[t] = {k: (st_t[k] if (isinstance(st_t[k], dict) and st_t[k]) or isinstance(st_t[k], int) or
-                                    (isinstance(st_t[k], float) and np.isfinite(st_t[k])) else group_st[k])
-                                for k in group_st}
+        def merged(st, fallback):
+            return {k: (st[k] if (isinstance(st[k], dict) and st[k]) or isinstance(st[k], int) or
+                        (isinstance(st[k], float) and np.isfinite(st[k])) else fallback[k]) for k in fallback}
+        stats_by_tech, stats_by_band = {}, {}
+        for t in techs:                       # per technology, then per size band where the history is large enough
+            stats_by_tech[t] = merged(history_stats(q.reset_index(), qm, [t]), group_st)
+            for lo, hi, name in SIZE_BANDS:
+                stats_by_band[(t, name)] = merged(history_stats(q.reset_index(), qm, [t], lo, hi), stats_by_tech[t])
         rnd = lambda v: round(v, 3) if isinstance(v, float) else ({a: round(b, 3) for a, b in v.items()} if isinstance(v, dict) else v)
-        notes[group] = {"source_id": src, **{t: {k: rnd(v) for k, v in d.items()} for t, d in stats_by_tech.items()}}
+        notes[group] = {"source_id": src, **{t: {k: rnd(v) for k, v in d.items()} for t, d in stats_by_tech.items()},
+                        "by_size": {f"{t} {b}": {k: rnd(v) for k, v in d.items()
+                                                  if k in ("p_build_consented", "lag_approved_to_online_y", "n_cohort",
+                                                           "n_built_with_dates")}
+                                    for (t, b), d in stats_by_band.items()},
+                        "very_large_min_lag_y": {t: v for t, v in VERY_LARGE_MIN_LAG_Y.items() if t in techs}}
         est_comm = _first(qm, "commissioned", 1)
         est_dec = _first(qm, "decommissioned", 1)
         appr, start, subm = _first(qm, "planning_approved"), _first(qm, "construction_start"), _first(qm, "planning_submitted")
@@ -141,7 +178,7 @@ def capacity_paths(lake, months: pd.DatetimeIndex, build_factor: float = 1.0) ->
         for pid, r in q[q["status"].isin(["construction", "permitted", "pre_permit", "announced"])].iterrows():
             mw = float(r["mw"] or 0.0)
             tech = r["technology"]
-            st = stats_by_tech.get(tech, group_st)
+            st = stats_by_band.get((tech, band_of(mw)), stats_by_tech.get(tech, group_st))
             lag_default = DEFAULT_LAG_YEARS.get(tech, 3.0)
             if pd.notna(est_comm.get(pid)):
                 adds.append((est_comm[pid], mw * (0.9 if r["status"] == "construction" else 0.5), 0))
@@ -158,6 +195,8 @@ def capacity_paths(lake, months: pd.DatetimeIndex, build_factor: float = 1.0) ->
                     ks = sorted(st["p_by_age"])
                     prob = st["p_by_age"][max(k for k in ks if k <= max(age, 0))]
                 lag = st["lag_approved_to_online_y"] if np.isfinite(st["lag_approved_to_online_y"]) else lag_default
+                if mw >= VERY_LARGE_MW:
+                    lag = max(lag, VERY_LARGE_MIN_LAG_Y.get(tech, 0.0))
                 base, spread = appr.get(pid, today), SPREAD_MONTHS.get(tech, (12, 36, 48))[1]
             else:
                 pa = st["p_approve"] if np.isfinite(st["p_approve"]) else 0.6
@@ -165,6 +204,8 @@ def capacity_paths(lake, months: pd.DatetimeIndex, build_factor: float = 1.0) ->
                 prob = pa * pb
                 lag = ((st["lag_submitted_to_approved_y"] if np.isfinite(st["lag_submitted_to_approved_y"]) else 1.0)
                        + (st["lag_approved_to_online_y"] if np.isfinite(st["lag_approved_to_online_y"]) else lag_default))
+                if mw >= VERY_LARGE_MW:
+                    lag = max(lag, VERY_LARGE_MIN_LAG_Y.get(tech, 0.0) + 1.0)   # plus at least a year to consent
                 base, spread = subm.get(pid, today), SPREAD_MONTHS.get(tech, (12, 36, 48))[2]
             base = base if pd.notna(base) else today
             when = base + pd.Timedelta(days=int(lag * 365.25))
