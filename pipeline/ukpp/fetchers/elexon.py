@@ -26,6 +26,19 @@ registry.define_series("UK.POWER.MID.HH", "GB power — half-hourly market index
                        "GBP/MWh", "ELEXON", native_freq="HH", region_code="GBR")
 
 # ------------------------------------------------------------------ helpers
+
+# Elexon FUELHH fuel types; interconnectors are imports into GB (exports are not in this dataset)
+FUEL_LABEL = {
+    "CCGT": "gas (CCGT)", "OCGT": "gas (OCGT)", "NUCLEAR": "nuclear", "COAL": "coal", "OIL": "oil",
+    "WIND": "wind (transmission-connected)", "PS": "pumped storage", "NPSHYD": "hydro (non-pumped)", "BIOMASS": "biomass",
+    "OTHER": "other",
+    "INTFR": "imports, IFA (France)", "INTIFA2": "imports, IFA2 (France)", "INTELEC": "imports, ElecLink (France)",
+    "INTNED": "imports, BritNed (Netherlands)", "INTNEM": "imports, Nemo Link (Belgium)",
+    "INTNSL": "imports, North Sea Link (Norway)", "INTVKL": "imports, Viking Link (Denmark)",
+    "INTIRL": "imports, Moyle (Northern Ireland)", "INTEW": "imports, East–West (Ireland)",
+    "INTGRNL": "imports, Greenlink (Ireland)",
+}
+
 def _daterange_chunks(start: date, end: date, days: int):
     d = start
     while d <= end:
@@ -199,8 +212,9 @@ def fuelhh_to_daily(rows: list[dict]) -> pd.DataFrame:
     gen_cols = [c for c in daily.columns if c not in ic_cols]
     for fuel in daily.columns:
         code = f"UK.GEN.{str(fuel).upper()}"
-        if registry.get(code) is None:
-            registry.define_series(code, f"GB generation — {fuel}", "generation", "GWh", "ELEXON",
+        name = f"GB generation — {FUEL_LABEL.get(str(fuel).upper(), fuel)}"
+        if registry.get(code) is None or registry.get(code).name != name:
+            registry.define_series(code, name, "generation", "GWh", "ELEXON",
                                    agg_method="sum", region_code="GBR",
                                    tags="interconnector" if fuel in ic_cols else f"fuel:{str(fuel).lower()}")
         out.append(pd.DataFrame({"series_code": code, "obs_date": daily.index, "value": daily[fuel].values}))

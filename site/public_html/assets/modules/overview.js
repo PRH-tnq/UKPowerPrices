@@ -15,7 +15,7 @@ App.register({
             h("span", { class: "muted" }, "Weekly averages. Ctrl+scroll to zoom, drag to pan.")),
           mainChart),
         h("div", { class: "panel" },
-          h("div", { class: "panel-head" }, h("h2", {}, "Strongest leading indicators"),
+          h("div", { class: "panel-head" }, h("h2", {}, "Forecasting drivers"),
             h("span", { class: "spacer" }), h("a", { href: "#/drivers", class: "btn small" }, "All drivers")),
           drivers, counts)));
 
@@ -50,15 +50,21 @@ App.register({
     if (ids.length) {
       const from = new Date(Date.now() - 730 * 864e5).toISOString().slice(0, 10);
       const data = await api("explorer.data", { ids, from, freq: "W" });
-      const ds = data.series.map((s, i) => ({
+      // leave out series with no data in the window, and say which are missing
+      const missing = want.filter((c) => !data.series.some((s) => s.code === c && s.points.length))
+        .map((c) => ({ "UK.GAS.SAP.GBPMWH": "GB gas price (SAP): not loaded yet, see Data sources", "UK.WX.WINDPOWER": "Wind index: no data yet" })[c])
+        .filter(Boolean);
+      const colour = { "UK.POWER.MID.BASE": App.cssVar("--accent"), "UK.GAS.SAP.GBPMWH": "#c4561d", "UK.WX.WINDPOWER": "#0f8b8d" };
+      const ds = data.series.filter((s) => s.points.length).map((s) => ({
         label: s.name, data: s.points.map(([d, v]) => ({ x: d, y: v })), yAxisID: s.code === "UK.WX.WINDPOWER" ? "y2" : "y",
-        borderColor: [App.cssVar("--accent"), "#c4561d", "#0f8b8d"][i], borderWidth: s.code === "UK.POWER.MID.BASE" ? 2.2 : 1.4,
+        borderColor: colour[s.code] || "#888", borderWidth: s.code === "UK.POWER.MID.BASE" ? 2.2 : 1.4,
         pointRadius: 0, tension: 0.15, borderDash: s.code === "UK.WX.WINDPOWER" ? [4, 3] : undefined }));
       App.chart(mainChart, { type: "line", data: { datasets: ds }, ariaLabel: "GB power price, gas and wind",
         options: { interaction: { mode: "index", intersect: false },
           scales: { x: App.timeScale("month"), y: { title: { display: true, text: "GBP/MWh" } },
                     y2: { position: "right", grid: { display: false }, title: { display: true, text: "Wind index" }, min: 0 } },
-          plugins: { zoom: App.zoomOpts } } });
+          plugins: { zoom: App.zoomOpts,
+            subtitle: { display: missing.length > 0, text: missing.join(" · "), align: "start", color: App.cssVar("--muted") || "#888" } } } });
     } else {
       mainChart.appendChild(App.empty("Waiting for data", "GB power, gas and weather series appear here after the first sync."));
     }
@@ -69,14 +75,33 @@ App.register({
       drivers.appendChild(App.empty("No correlation run yet", "Run python -m ukpp correlate, then sync."));
       return;
     }
-    const tbl = h("table", { class: "data" }, h("thead", {}, h("tr", {}, h("th", {}, "Series"), h("th", { class: "num" }, "Lead"), h("th", {}, "r"))));
-    const tb = h("tbody");
-    d.rows.forEach((r) => tb.appendChild(h("tr", { class: "clickable", onclick: () => App.go("drivers", { feature: r.feature_series_id }) },
-      h("td", { class: "ellipsis", title: r.name }, r.name, h("div", { class: "tiny muted" }, fmt.label(r.transform))),
-      h("td", { class: "num nowrap" }, r.lag_days + " d"),
-      h("td", { class: "nowrap" }, App.rval(r.pearson_r), " ", App.rbar(r.pearson_r)))));
-    tbl.appendChild(tb);
-    drivers.appendChild(h("div", { class: "table-wrap" }, tbl));
-    drivers.appendChild(h("p", { class: "note" }, "Day-on-day changes and seasonal anomalies only, measured before the price moves; significant after false-discovery control. Run of ", fmt.date(d.run.started_at), "."));
+    const tested = Object.values(d.counts || {}).reduce((a, b) => a + Number(b), 0);
+    if (!tested) {
+      drivers.appendChild(App.empty("No forecasting tests in this run", "Run python -m ukpp correlate with the current version, then sync."));
+      return;
+    }
+    const VERDICT = { "predictive": ["ok", "Predictive"], "short history": ["", "Short history"], "in-sample only": ["warn", "In-sample only"] };
+    if (!d.rows.length) {
+      drivers.appendChild(App.empty("No series passes yet", `${tested} series tested; none improves the price forecast.`));
+    } else {
+      const tbl = h("table", { class: "data", style: { tableLayout: "fixed" } }, h("thead", {}, h("tr", {}, h("th", {}, "Series"),
+        h("th", { class: "num", style: { width: "108px" }, title: "Share of the squared one-step forecast error removed on the most recent 30% of the data" }, "Error removed"))));
+      const tb = h("tbody");
+      d.rows.forEach((r) => {
+        const [cls, txt] = VERDICT[r.verdict] || ["", r.verdict];
+        tb.appendChild(h("tr", { class: "clickable", onclick: () => App.go("drivers", { feature: r.feature_series_id }) },
+          h("td", { class: "ellipsis", title: r.name }, r.name,
+            h("div", { class: "tiny muted" }, `${r.coef_sum == null ? "" : r.coef_sum > 0 ? "↑ raises price · " : "↓ lowers price · "}` +
+              `${r.freq === "M" ? "monthly" : "daily"}, ${r.best_lag} ${r.freq === "M" ? "mo" : "d"} of lags`)),
+          h("td", { class: "num nowrap" }, r.oos_r2 == null ? "–" : (100 * r.oos_r2).toFixed(1) + "%",
+            h("div", {}, h("span", { class: "pill " + cls }, txt)))));
+      });
+      tbl.appendChild(tb);
+      drivers.appendChild(h("div", { class: "table-wrap" }, tbl));
+    }
+    const c = d.counts || {};
+    drivers.appendChild(h("p", { class: "note" },
+      `Series whose past improves a forecast of the next price beyond the price's own history, confirmed on the most recent 30% of the data (Granger test with out-of-sample check). ${c["predictive"] || 0} of ${tested} series pass. Run of `,
+      fmt.date(d.run.started_at), "."));
   },
 });

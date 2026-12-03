@@ -76,12 +76,15 @@ def import_manual(lake, cfg) -> int:
     return total
 
 
+KWH_PER_THERM = 29.3071
+
+
 def import_ons_sap(lake, cfg) -> int:
     """ONS SAP workbook(s) in inbox/ons/*.xlsx -> UK.GAS.SAP (p/therm)."""
     files = sorted(glob.glob(str(cfg.inbox_dir / "ons" / "*.xlsx")))
     if not files:
         return 0
-    registry.define_series("UK.GAS.SAP", "GB gas System Average Price (OCM)", "gas_price", "p/therm", "NGT_SAP",
+    registry.define_series("UK.GAS.SAP", "GB gas price (System Average Price, SAP)", "gas_price", "p/therm", "NGT_SAP",
                            region_code="GBR", fill_method="ffill_limited")
     total = 0
     for f in files:
@@ -106,7 +109,18 @@ def import_ons_sap(lake, cfg) -> int:
             out = pd.DataFrame({"series_code": "UK.GAS.SAP",
                                 "obs_date": pd.to_datetime(df[dcol], errors="coerce", dayfirst=True),
                                 "value": pd.to_numeric(df[vcol], errors="coerce")}).dropna()
-            if len(out):
-                total += lake.write_daily(out)
-                log.info("ONS SAP: %d rows from %s [%s]", len(out), Path(f).name, name)
+            if not len(out):
+                continue
+            # ONS has published SAP in p/kWh (title: "pence per kilowatt hour"); the series is kept in p/therm
+            title = " ".join(str(v) for v in sheet.iloc[:hdr].values.ravel() if pd.notna(v)).lower()
+            per_kwh = "kilowatt hour" in title or "p/kwh" in title or "per kwh" in title
+            if not per_kwh and "therm" not in title and out["value"].median() < 20:
+                per_kwh = True       # no unit stated: p/therm has never been below ~20 since 2000, p/kWh rarely above
+                log.warning("ONS SAP: no unit in %s [%s]; values look like p/kWh, converting", Path(f).name, name)
+            if per_kwh:
+                out["value"] = out["value"] * KWH_PER_THERM
+            total += lake.write_daily(out)
+            log.info("ONS SAP: %d rows from %s [%s], %s to %s%s", len(out), Path(f).name, name,
+                     out["obs_date"].min().date(), out["obs_date"].max().date(),
+                     " (converted from p/kWh to p/therm)" if per_kwh else "")
     return total
