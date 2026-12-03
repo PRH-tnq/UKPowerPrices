@@ -219,8 +219,14 @@ def run(cfg, lake, full: bool = False, analysis_dir=None) -> dict:
         pending = st.get("pending_analysis") or []
         if full:
             pending = sorted(str(p.parent) for p in (cfg.reports_dir / "analysis").glob("*/run.json"))
+        if full:
+            pending += sorted(str(p.parent) for p in (cfg.reports_dir / "forecast").glob("*/run.json"))
         for run_dir in pending:
             stats.update(_sync_analysis(sink, run_dir))
+        stats.update(_prune_forecasts(cfg, sink, lake))
+
+        # labelled news (relevant items only), new since the last sync
+        stats.update(_sync_news(sink, lake, full))
 
         # job log (every job from every run since the last sync)
         from . import runlog
@@ -254,11 +260,59 @@ def _sync_analysis(sink, run_dir) -> dict:
     sink.upsert("analysis_run", rcols, [[meta.get(c) for c in rcols]], ["id"])
     for table, keys in (("correlation_result", ["run_id", "feature_series_id", "transform", "lag_days", "window_code"]),
                         ("correlation_rolling", ["run_id", "feature_series_id", "transform", "lag_days", "obs_date"]),
-                        ("granger_result", ["run_id", "feature_series_id"])):
+                        ("granger_result", ["run_id", "feature_series_id"]),
+                        ("forecast_point", ["run_id", "scenario", "target_date"]),
+                        ("forecast_skill", ["run_id", "model", "horizon_days"]),
+                        ("forecast_driver", ["run_id", "scenario", "month"])):
         f = d / f"{table}.parquet"
         if f.exists():
             df = pd.read_parquet(f)
-            if "obs_date" in df:
-                df["obs_date"] = pd.to_datetime(df["obs_date"]).dt.date
+            for c in ("obs_date", "target_date", "month"):
+                if c in df:
+                    df[c] = pd.to_datetime(df[c]).dt.date
             out[table] = sink.upsert(table, list(df.columns), _rows(df, list(df.columns)), keys)
     return out
+
+
+KEEP_FORECAST_RUNS = 10
+
+
+def _prune_forecasts(cfg, sink, lake) -> dict:
+    """Keep the newest forecast runs in the database (each holds ~17,000 daily points); older ones are deleted
+    there (their rows cascade) but stay on disk under reports/forecast."""
+    runs = []
+    for p in (cfg.reports_dir / "forecast").glob("*/run.json"):
+        try:
+            m = json.loads(p.read_text(encoding="utf-8"))
+            runs.append((m.get("started_at", ""), int(m["id"])))
+        except Exception:
+            continue
+    old = [rid for _, rid in sorted(runs)[:-KEEP_FORECAST_RUNS]]
+    if not old:
+        return {}
+    return {"forecast_runs_pruned": sink.delete_in("analysis_run", "id", old)}
+
+
+def _sync_news(sink, lake, full: bool) -> dict:
+    from .news.store import NewsStore
+    store = NewsStore(lake.root)
+    if not store.l_path.exists():
+        return {}
+    df = store.labelled()
+    df = df[df["relevance"].astype(int) >= 1]
+    st = lake.state()
+    since = st.get("news_synced_at")
+    if since and not full:
+        df = df[pd.to_datetime(df["labelled_at"]) > pd.Timestamp(since)]
+    if df.empty:
+        return {}
+    df = df.assign(pub_date=pd.to_datetime(df["pub_date"]).dt.date, title=df["title"].str.slice(0, 500),
+                   url=df["url"].fillna("").str.slice(0, 1000), source=df["source"].fillna("").str.slice(0, 120),
+                   reasoning=df["reasoning"].fillna("").str.slice(0, 400))
+    cols = ["uid", "pub_date", "title", "source", "url", "category", "direction", "magnitude", "confidence",
+            "relevance", "horizon", "reasoning"]
+    n = sink.upsert("news_item", cols, _rows(df, cols), ["uid"])
+    st = lake.state()
+    st["news_synced_at"] = str(pd.to_datetime(df["labelled_at"]).max())
+    lake.save_state(st)
+    return {"news_item": n}

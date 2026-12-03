@@ -23,6 +23,20 @@ eia = ""
 entsoe = ""
 # Optional, free. European gas storage (EU, Germany, Netherlands, GB): register at https://agsi.gie.eu
 gie = ""
+# News labelling with Claude (ukpp news). Leave empty to use ANTHROPIC_API_KEY from OilForecast's .env.
+anthropic = ""
+# NYT Article Search, for the news backfill. Leave empty to use NYT_API_KEY from OilForecast's .env.
+nyt = ""
+
+[news]
+# The OilForecast project: its news archive (data/news_raw.csv) is imported on every run, and its .env
+# supplies API keys not set above.
+oilforecast_dir = "C:/Projects/OilForecast"
+label_model = "claude-haiku-4-5"
+
+[forecast]
+default_end = "2035-12-31"   # the forecast always runs at least this far; the portal shows any date up to it
+demand_growth = 0.01         # electricity demand growth per year in the long-term model
 
 [sources]
 # Optional: pin the World Bank monthly workbook if the automatic link discovery ever fails.

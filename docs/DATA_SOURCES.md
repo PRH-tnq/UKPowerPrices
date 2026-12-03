@@ -16,6 +16,7 @@ Automatic sources are fetched by `python -m ukpp fetch`. File sources are downlo
 | NESO Data Portal, Historic Demand Data (no key) | National and transmission demand; embedded (distribution-connected) wind and solar output and capacity; pumped-storage pumping; Scotland–England transfer; **net** flow on every power interconnector (import +) | 2001 → | NESO Open Data Licence |
 | ENTSO-E Transparency Platform (free token, optional) | Day-ahead power prices: France, Netherlands, Belgium, Germany, Norway (NO2), Denmark (DK1), Ireland (SEM) | 2015 → (Ireland 2018 →) | ENTSO-E terms, attribution |
 | GIE AGSI+ (free key, optional) | Gas storage fullness, stock and net withdrawal: EU, Germany, Netherlands, GB | 2011 → | GIE terms, attribution |
+| News (see FORECAST.md) | OilForecast archive (2010 →), UK energy RSS feeds, NYT Article Search backfill; labelled for GB power impact by Claude | 2010 → | Headlines and links only; articles remain the publishers' copyright |
 | FRED (fallback only) | Brent, WTI, Henry Hub when no EIA key is set. From some networks FRED never answers; the pipeline gives up after one 30-second attempt | — | Public domain |
 
 Run `python -m ukpp probe` to confirm each endpoint. For ENTSO-E and AGSI+, put the free key in `config.toml`

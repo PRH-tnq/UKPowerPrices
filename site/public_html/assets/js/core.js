@@ -244,6 +244,7 @@
     grid: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
     layers: '<path d="M12 3l9 5-9 5-9-5zM3 13l9 5 9-5"/>',
     database: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
+    trend: '<path d="M3 17l6-6 4 4 8-8M15 7h6v6"/>',
     dot: '<circle cx="12" cy="12" r="4"/>',
   };
   function icon(name) {

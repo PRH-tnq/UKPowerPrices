@@ -13,7 +13,7 @@ final class Ingest
     private const TABLES = [
         'source', 'region', 'series', 'observation_daily', 'observation_hh', 'project', 'project_milestone',
         'project_attribute', 'project_link', 'ingest_log', 'analysis_run', 'correlation_result',
-        'correlation_rolling', 'granger_result', 'forecast_point', 'forecast_skill',
+        'correlation_rolling', 'granger_result', 'forecast_point', 'forecast_skill', 'forecast_driver', 'news_item',
     ];
     private const DELETABLE = [
         'observation_daily' => ['series_id'],
@@ -22,6 +22,7 @@ final class Ingest
         'correlation_rolling' => ['run_id'],
         'granger_result'    => ['run_id'],
         'forecast_point'    => ['run_id'],
+        'analysis_run'      => ['id'],
     ];
 
     public static function handle(): never

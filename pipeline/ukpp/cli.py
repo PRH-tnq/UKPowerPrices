@@ -198,6 +198,54 @@ def cmd_correlate(args):
         print(f"results: {out / 'top_correlations.csv'}")
 
 
+def cmd_news(args):
+    """Collect news (OilForecast archive + UK RSS [+ NYT backfill]), label it with Claude, build daily features."""
+    cfg, lake, http = _ctx(args)
+    from .news import features, label, sources
+    from .news.store import NewsStore
+    store = NewsStore(lake.root)
+    sid = registry.SOURCE_ID["NEWS"]
+    with runlog.job("news_collect", sid) as j:
+        j["rows"] += sources.import_oilforecast(cfg, store)
+        n, status = sources.fetch_rss(http, store)
+        j["rows"] += n
+        if args.verbose:
+            for k, v in status.items():
+                runlog.log.info("  %-28s %s", k, v)
+        if args.backfill:
+            j["rows"] += sources.nyt_backfill(http, cfg, store)
+    if args.dry_run:
+        label.label(cfg, store, limit=args.limit, dry_run=True)
+        return
+    has_key = bool(label.api_key(cfg))
+    if not has_key:
+        runlog.log.info("news: no Anthropic key found, so new articles are not labelled (see docs/FORECAST.md)")
+    else:
+        with runlog.job("news_label", sid) as j:
+            since = None if args.label_all else (date.today() - timedelta(days=45))
+            j["rows"] += label.label(cfg, store, limit=args.limit, since=since)
+    with runlog.job("news_features", sid) as j:
+        j["rows"] += features.build(lake)
+    lake.save_series_defs()
+
+
+def cmd_forecast(args):
+    cfg, lake, _ = _ctx(args)
+    from .forecast import run as frun
+    end = date.fromisoformat(args.to) if args.to else None
+    with runlog.job("forecast", registry.SOURCE_ID["DERIVED"]) as j:
+        out, fp = frun.run(cfg, lake, end=end, demand_growth=args.demand_growth)
+        j["rows"] += len(fp)
+    import pandas as pd
+    to = pd.Timestamp(args.to) if args.to else pd.Timestamp.today() + pd.DateOffset(years=2)
+    c = fp[(fp["scenario"] == "central") & (pd.to_datetime(fp["target_date"]) <= to)].copy()
+    c["month"] = pd.to_datetime(c["target_date"]).dt.to_period("M")
+    tab = c.groupby("month")[["p10", "p50", "p90"]].mean().round(0)
+    print(f"\nCentral scenario, monthly average GBP/MWh (10% / median / 90%) to {to.date()}:")
+    print(tab.to_string())
+    print(f"\nAll scenarios and daily values: {out}")
+
+
 def cmd_sync(args):
     cfg, lake, _ = _ctx(args)
     from . import sync
@@ -243,6 +291,10 @@ def cmd_daily(args):
     cmd_fetch(args)
     cmd_import_files(args)
     cmd_derive(args)
+    args.backfill, args.dry_run, args.label_all, args.limit = False, False, False, None
+    cmd_news(args)
+    args.to, args.demand_growth = None, None
+    cmd_forecast(args)
     if date.today().weekday() == 0 or args.weekly:
         cmd_load_projects(args)
         cmd_reserves(args)
@@ -269,6 +321,16 @@ def main(argv=None):
     p = sp.add_parser("correlate"); p.add_argument("--target", default="UK.POWER.MID.BASE")
     p.add_argument("--max-features", type=int, default=None); p.set_defaults(fn=cmd_correlate)
     p = sp.add_parser("sync"); p.add_argument("--full", action="store_true"); p.set_defaults(fn=cmd_sync)
+    p = sp.add_parser("news", help="collect news, label it with Claude, build daily news features")
+    p.add_argument("--backfill", action="store_true", help="also run the NYT backfill (GB power queries, from 2016)")
+    p.add_argument("--label-all", action="store_true", help="label every unlabelled article (first run)")
+    p.add_argument("--limit", type=int, help="label at most this many articles")
+    p.add_argument("--dry-run", action="store_true", help="collect and show the labelling cost; no API calls")
+    p.set_defaults(fn=cmd_news)
+    p = sp.add_parser("forecast", help="forecast GB baseload prices (hybrid model, five scenarios)")
+    p.add_argument("--to", help="print the forecast to this date (YYYY-MM-DD); runs to 2035 at least")
+    p.add_argument("--demand-growth", type=float, help="electricity demand growth per year (default 0.01)")
+    p.set_defaults(fn=cmd_forecast)
     sp.add_parser("migrate").set_defaults(fn=cmd_migrate)
     sp.add_parser("export-reference").set_defaults(fn=cmd_export_reference)
     p = sp.add_parser("daily"); p.add_argument("--weekly", action="store_true", help="force weekly jobs"); p.set_defaults(fn=cmd_daily)

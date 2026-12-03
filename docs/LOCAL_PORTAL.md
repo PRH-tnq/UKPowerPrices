@@ -141,7 +141,7 @@ Expect `Done: 001_core, 002_projects, 003_analytics`. Running it again prints `N
   plus roughly 100 MB of prices and series. Check your Krystal plan's database allowance in cPanel (**MySQL Databases**
   shows each database's size). The first full sync over the tunnel takes 15–30 minutes; later syncs send only changes.
 - **After pulling new code,** run `.\ukpp-local.bat migrate` once. It applies any new database migrations, such as
-  004 (indexes) and 005 (forecasting-test results).
+  004 (indexes), 005 (forecasting-test results) and 006 (price forecasts and news).
 
 - **Speed:** every page queries the database across the internet, so expect one to three seconds per view.
 - **Security:** the portal listens only on `127.0.0.1`, so other devices can't reach it. If you want a

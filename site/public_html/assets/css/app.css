@@ -247,3 +247,8 @@ dl.facts dd { margin: 0; overflow-wrap: anywhere; }
   .topbar { padding: 12px 16px; }
   .chart-box { height: 300px; }
 }
+
+/* forecast page */
+.kpi.static { cursor: default; }
+.kpi.static:hover { border-color: var(--line); }
+.field.check { flex-direction: row; align-items: center; gap: 6px; align-self: flex-end; padding-bottom: 6px; }

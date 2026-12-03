@@ -1,5 +1,38 @@
 # Build log
 
+## Forecast and news (3 Dec 2026)
+
+Phil asked to bring the OilForecast approach and its news archive into this project and to forecast GB power
+prices to a date he chooses. Decisions (his choices): a hybrid model, re-labelling all news for GB power with
+Claude, and a Forecast page plus a command.
+
+- **News** (`pipeline/ukpp/news/`): the OilForecast archive (13,716 articles after removing duplicates, stock
+  news and noisy sources), UK energy RSS feeds and an NYT backfill with GB power queries. Claude Haiku labels
+  each article for its effect on GB power (25 per request, about $8 for the archive). Daily features are
+  averages and shares, so the jump in collection volume in 2026 does not read as a news shock.
+- **Short-term model** (`forecast/short.py`): direct ridge regressions per horizon, linear because
+  OilForecast found linear models beat boosting. Walk-forward on Phil's data: 10–19% better than no-change
+  at 1–45 days, worse at 90 days. Bands from out-of-sample errors scaled by recent volatility: 75–79% coverage
+  for a nominal 80%.
+- **Long-term model** (`forecast/fundamentals.py`): monthly price on gas, low-carbon share and season
+  (R² 0.98, 106 months). Gas is simulated from its fitted mean-reverting process. The low-carbon share comes from
+  the capacity pipeline in the project database (`forecast/pipeline_build.py`), with build probabilities, lags
+  and the stale-consent decay all measured from the REPD history. Rolling-origin test: 19% better than naive
+  at 12 months and 40% at 24; worse at 3 months.
+- **Found and fixed while building:**
+  - The raw pipeline would have added 16 GW of wind and 15 GW of solar in 2027, because REPD holds decades of
+    consents that were never built. Probabilities now fall with a consent's age, and build rate is capped at
+    1.5x the record year.
+  - The low-carbon share would have reached 95% by 2035, far outside the data. It is now held at the highest
+    month seen plus 15 points.
+  - NaN in the run parameters broke PHP's JSON decoding; parameters are cleaned before saving.
+- **Storage:** migration 006 replaces the unused forecast placeholders from 003 and adds `forecast_driver` and
+  `news_item`. The database keeps the latest 10 forecast runs.
+- **Verified here:** `tests/test_forecast.py`, `tests/test_news.py` (fake Claude client), the real-data run
+  (21 s), sync into MariaDB, and the Forecast page in a browser with no console errors.
+- **Not verified here:** live Claude labelling, RSS and NYT (no network route from the build environment).
+  The first `ukpp news --dry-run` on the PC checks collection and shows the cost.
+
 ## New sources: National Gas, NESO, ENTSO-E, GIE AGSI+ (3 Dec 2026)
 
 Phil asked for the National Gas data and any other reliable sources that could move GB power prices.

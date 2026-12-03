@@ -122,12 +122,36 @@ def main():
         t = time.time()
         cli.main(base + ["correlate"])
         print(f"== correlate done in {time.time() - t:.1f}s")
+        for cmd in (["news", "--dry-run"], ["forecast", "--to", "2030-12-31"]):
+            t = time.time()
+            cli.main(base + cmd)
+            print(f"== {' '.join(cmd)} done in {time.time() - t:.1f}s")
         check(w)
+        check_forecast(w)
     if a.sync != "none":
         t = time.time()
         cli.main(base + ["sync"] + (["--full"] if a.skip_build else []))
         print(f"== sync ({a.sync}) done in {time.time() - t:.1f}s")
     print(f"TOTAL {time.time() - t0:.1f}s")
+
+
+def check_forecast(w: Path):
+    """The forecast run exists, covers every scenario to 2035, has ordered bands and out-of-sample skill rows."""
+    runs = sorted((w / "reports" / "forecast").glob("*/forecast_point.parquet"))
+    assert runs, "forecast produced no output"
+    fp = pd.read_parquet(runs[-1])
+    assert set(fp["scenario"]) == {"central", "low_gas", "high_gas", "slow_build", "fast_build"}
+    assert str(pd.to_datetime(fp["target_date"]).max().date()) >= "2035-12-31"
+    assert (fp["p10"] <= fp["p50"]).all() and (fp["p50"] <= fp["p90"]).all(), "bands must be ordered"
+    sk = pd.read_parquet(runs[-1].parent / "forecast_skill.parquet")
+    short = sk[sk["model"] == "short"].set_index("horizon_days")
+    print(short[["mae", "mae_naive", "skill", "coverage80"]].round(3).to_string())
+    # in the synthetic world price follows the previous day's gas and wind, so 1-day forecasts must have skill
+    assert short.loc[1, "skill"] > 0.1, "1-day forecast should beat no-change in the synthetic world"
+    c = fp[fp["scenario"] == "central"]
+    hi = fp[fp["scenario"] == "high_gas"]
+    assert hi["p50"].iloc[-400:].mean() > c["p50"].iloc[-400:].mean(), "high-gas scenario must price higher"
+    print("FORECAST CHECKS PASSED")
 
 
 def check(w: Path):
