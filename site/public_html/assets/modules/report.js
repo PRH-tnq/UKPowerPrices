@@ -85,7 +85,9 @@ App.register({
     const addM = (ym, k) => { const t = new Date(ym + "-01T00:00:00Z"); t.setUTCMonth(t.getUTCMonth() + k); return t.toISOString().slice(0, 7); };
     const windowAvg = (rows, a, b, key) => { const w = rows.filter((r) => r.m >= a && r.m <= b); const n = w.reduce((s, r) => s + r.n, 0);
       return w.length === 12 && n ? w.reduce((s, r) => s + r[key] * r.n, 0) / n : NaN; };
-    const synYear = Object.fromEntries((outlook ? outlook.synthesis : []).map((r) => [+r.year, M.annualFromReal(+r.synthesis, r.year, outlook.meta.ref_year)]));
+    // the synthesis is used only when it holds at least one forecast besides UKPP's own
+    const synOutside = outlook ? (outlook.meta.included || []).filter((c) => !String(c).startsWith("UKPP")).length : 0;
+    const synYear = Object.fromEntries((outlook && synOutside ? outlook.synthesis : []).map((r) => [+r.year, M.annualFromReal(+r.synthesis, r.year, outlook.meta.ref_year)]));
     const HZ = [1, 2, 3, 5, 10].map((k) => {
       const a = addM(firstM, 12 * (k - 1)), b = addM(a, 11);
       const cy = +addM(a, 6).slice(0, 4);
@@ -122,7 +124,16 @@ App.register({
 
     // ------------------------------------------------------------------ 1 executive summary
     const topPestel = pestel ? [...pestel.items].filter((i) => i.kind !== "bill").sort((a, b) => (+b.n_articles) - (+a.n_articles))[0] : null;
-    const lc1 = drYear(y1, "lowcarbon"), lc10 = drYear(Math.min(y10, ...dr.map((r) => +r.m.slice(0, 4))), "lowcarbon");
+    // the last forecast year, at most year 10 (Math.min over every year would pick the first one)
+    const yLC = Math.min(y10, Math.max(...dr.map((r) => +r.m.slice(0, 4))));
+    const lc1 = drYear(y1, "lowcarbon"), lc10 = drYear(yLC, "lowcarbon");
+    const lcCeil = P.lowcarbon_ceiling || 0.8;
+    const lcMove = !(Number.isFinite(lc1) && Number.isFinite(lc10)) ? "" : Math.abs(lc10 - lc1) < 0.01
+      ? `the low-carbon share of generation staying near ${n0(100 * lc1)}%`
+      : `the low-carbon share of generation ${lc10 > lc1 ? "rising" : "falling"} from about ${n0(100 * lc1)}% in ${y1} to ${n0(100 * lc10)}% in ${yLC}`
+        + (lc10 > lc1 ? " as wind, solar and new nuclear are built" : " as demand grows faster than low-carbon supply")
+        + (lc10 >= lcCeil - 0.005 ? ` (the most the model uses: beyond it, extra wind and solar show up as surplus hours rather than a higher share)` : "");
+    const yP = pestel ? Math.min(y1 + 4, Math.max(...pestel.totals.map((r) => +r.year))) : null;
     const gas1 = M.annualFromReal(drYear(y1, "gas_p50"), y1), yL = Math.min(+h10.a.slice(0, 4), Math.max(...dr.map((r) => +r.m.slice(0, 4))));
     const gasL = M.annualFromReal(drYear(yL, "gas_p50"), yL);
     const synStatus = outlook ? outlook.meta.status : null;
@@ -132,8 +143,8 @@ App.register({
         + (Number.isFinite(yearAgo) ? `, against ${gbp(yearAgo)} a year earlier (${pct(last30 / yearAgo - 1)}).` : ".")
         + (topPestel ? ` The news flow is dominated by "${topPestel.name}" (${n0(topPestel.n_articles)} articles in the last ${pestel.run.meta?.window_days || 400} days), which runs through gas: gas-fired plant sets the GB price in most hours.` : "")),
       p(`The central forecast averages ${gbp(h1.p50)}/MWh over the next 12 months (${pct(chg)} on the last price), ${gbp(HZ[2].p50)} in year 3, ${gbp(h5.p50)} in year 5 and ${gbp(h10.p50)} in year 10. `
-        + `The path is set mainly by gas, which the model expects to move from about ${gbp(gas1)} to ${gbp(gasL)}/MWh(th)${(P.gas_anchor || {}).months ? " (following the forward curve, then reverting)" : " as it mean-reverts"}, and by the low-carbon share of generation rising from about ${n0(100 * lc1)}% to ${n0(100 * lc10)}% as wind, solar and new nuclear are built.`),
-      p(pestel ? `PESTEL factors outside the quantitative model add ${sgn(pestelAdj(y1))}/MWh in ${y1} and ${sgn(pestelAdj(Math.min(y1 + 4, ...pestel.totals.map((r) => +r.year))))} by ${y1 + 4} (Section 7). ` : "",
+        + `The path is set mainly by gas, which the model expects to move from about ${gbp(gas1)} to ${gbp(gasL)}/MWh(th)${(P.gas_anchor || {}).months ? " (following the forward curve, then reverting)" : " as it mean-reverts"}${lcMove ? `, and by ${lcMove}` : ""}.`),
+      p(pestel ? `PESTEL factors outside the quantitative model add ${sgn(pestelAdj(y1))}/MWh in ${y1} and ${sgn(pestelAdj(yP))} by ${yP} (Section 7). ` : "",
         synStatus ? `Against other forecasters: ${synStatus}` : ""),
       p(`Uncertainty is wide: the 10–90% range for the next 12 months is ${gbp(h1.p10)}–${gbp(h1.p90)}/MWh and in year 10 ${gbp(h10.p10)}–${gbp(h10.p90)}. Gas prices are the main source; the low- and high-gas scenarios give ${gbp(h5.low)} and ${gbp(h5.high)} in year 5.`),
       T(`Forecast summary (${unit})`, tbl(["Horizon", "Period", "Central", "10–90% range", "Synthesis of all models"],
@@ -188,7 +199,7 @@ App.register({
         + `Two thousand simulations combine gas shocks${P.long_model === "hourly" ? ", weather years" : ", uncertainty in the fitted coefficients"} and the model's leftover error; the 10th, 50th and 90th percentiles form the band. Between 45 and 90 days the forecast blends linearly from the short-term to the long-term model.`),
       p(`Installed capacity follows the project pipeline: the share of consented capacity historically built, the time from consent to operation by project size, and a cap of 1.5 times the largest year of additions on record; rooftop solar grows at its recent pace (DESNZ). Demand ${(P.demand || {}).index_end ? `follows ${(P.demand || {}).source}, ${n0(100 * ((P.demand || {}).index_end - 1), 0)}% higher by the horizon` : `grows ${n0(100 * (P.demand_growth || 0.01), 1)}% a year`}.`),
       h("h3", {}, "PESTEL adjustment"),
-      p("Each update links recent energy news to Political, Economic, Social, Technological, Environmental and Legal factors, weights each factor by how loudly it features, and gives each category a number of factors in proportion to its share of the news. Claude scores each chosen factor's effect as a change from the quantitative model, which already covers gas, the build-out and demand. The weighted sum is added to the long-term model from day 45 (fully from day 90), capped at 35% of the price; risk factors widen the band instead."),
+      p("Each update links recent energy news to Political, Economic, Social, Technological, Environmental and Legal factors, weights each factor by how loudly it features, and gives each category a number of factors in proportion to its share of the news. The UKPP model (AI-assisted news scoring: an AI language model reads the news) scores each chosen factor's effect as a change from the quantitative model, which already covers gas, the build-out and demand. The weighted sum is added to the long-term model from day 45 (fully from day 90), capped at 35% of the price; risk factors widen the band instead."),
       h("h3", {}, "Scenarios and other forecasts"),
       p("Scenarios change one assumption at a time: gas long-run level ×0.7 or ×1.5, and the build-out at half or 1.25 times the pipeline. Consultants' forecasts (Aurora, Cornwall Insight), market forwards (Bloomberg) and the PESTEL workbook are converted to one price basis with ONS CPI and compared year by year; where UKPP is more than 20% from the others' median, their average (the synthesis) is the recommended view."),
       T("Key model parameters", tbl(["Parameter", "Value"], [
@@ -234,18 +245,69 @@ App.register({
         gr.slice(0, 10).map((r) => [r.name, r.freq === "M" ? "monthly" : "daily", n0(r.best_lag), pct(+r.oos_r2, 1), r.verdict]))) : null));
 
     // ------------------------------------------------------------------ 6 projects and capacity
-    const TECH = (t) => { t = String(t || "").toLowerCase(); return t.includes("offshore") ? "Offshore wind" : t.includes("wind") ? "Onshore wind" : t.includes("solar") ? "Solar"
-      : t.includes("nuclear") ? "Nuclear" : t.includes("batter") || t.includes("storage") ? "Storage" : t.includes("gas") || t.includes("ccgt") || t.includes("ocgt") ? "Gas" : "Other"; };
-    const OPER = (s) => /operat|commission/i.test(String(s || ""));
+    const TECHS = { wind_offshore: "Offshore wind", wind_onshore: "Onshore wind", solar_pv: "Solar (listed sites)", solar_thermal: "Solar (listed sites)",
+      nuclear: "Nuclear", gas_power: "Gas", battery: "Batteries", pumped_hydro: "Pumped hydro", storage_other: "Other storage",
+      bioenergy: "Biomass and waste", hydro: "Hydro", coal_power: "Coal", oil_power: "Oil" };
+    const TECH = (t) => TECHS[String(t || "").toLowerCase()] || "Other";
+    // status -> column; retired, cancelled and shelved projects are not counted
+    const STAGE = { operating: "op", construction: "cons", permitted: "cons_ok", pre_permit: "plan", announced: "plan" };
     const pj = {};
-    for (const r of d.projects) { const t = TECH(r.technology); pj[t] = pj[t] || { op: 0, pipe: 0, n: 0 }; pj[t][OPER(r.status) ? "op" : "pipe"] += +r.mw || 0; pj[t].n += +r.n; }
+    for (const r of d.projects) {
+      const k = STAGE[String(r.status || "")];
+      if (!k) continue;
+      const t = TECH(r.technology);
+      pj[t] = pj[t] || { op: 0, cons: 0, cons_ok: 0, plan: 0, n: 0 };
+      pj[t][k] += +r.mw || 0; pj[t].n += +r.n;
+    }
+    // rooftop and other small solar that the project lists leave out: DESNZ's total for GB less the listed sites
+    const solarAll = d.solar_all ? +d.solar_all.v : NaN;
+    if (Number.isFinite(solarAll) && pj["Solar (listed sites)"]) {
+      const small = Math.max(0, solarAll - pj["Solar (listed sites)"].op);
+      pj["Solar, small-scale (DESNZ, not listed)"] = { op: small, cons: NaN, cons_ok: NaN, plan: NaN, n: NaN };
+    }
+    const area = d.projects_area === "UK" ? "UK" : "GB";
+    // check against official statistics: DUKES 5.12 (GB installed capacity by technology, year end), 5.16 (batteries),
+    // 5.15 (CHP)
+    const OFF = Object.fromEntries((d.official || []).map((r) => [r.code, { v: +r.v, d: r.d }]));
+    const off = (...codes) => { const xs = codes.map((c) => OFF[c]).filter(Boolean); return xs.length ? { v: xs.reduce((a, x) => a + x.v, 0), d: xs[0].d } : null; };
+    const gb512 = (...techs) => off(...techs.flatMap((t) => [`UK.DUKES.CAP512.GB.TRANS.${t}`, `UK.DUKES.CAP512.GB.DIST.${t}`]));
+    const dbOp = (...names) => names.reduce((a, n) => a + ((pj[n] || {}).op || 0), 0);
+    const AUDIT = [
+      ["Gas", dbOp("Gas"), gb512("GAS_CCGT", "GAS_OCGT"), "Power stations from DUKES 5.11 with industrial CHP and engines from Global Energy Monitor"],
+      ["Oil", dbOp("Oil"), gb512("OIL"), "DUKES 5.11 stations; some small diesel sites listed nowhere"],
+      ["Nuclear", dbOp("Nuclear"), gb512("NUCLEAR_PWR", "NUCLEAR_AGR", "NUCLEAR_MAGNOX"), "Net capacity, IAEA / WNA"],
+      ["Offshore wind", dbOp("Offshore wind"), gb512("WIND_OFF"), "Database is current; DUKES is at the year end"],
+      ["Onshore wind", dbOp("Onshore wind"), gb512("WIND_ON"), "REPD leaves out sites under 150 kW"],
+      ["Solar", dbOp("Solar (listed sites)", "Solar, small-scale (DESNZ, not listed)"), gb512("SOLAR"), "Listed sites plus DESNZ's monthly small-scale total"],
+      ["Biomass and waste", dbOp("Biomass and waste"), gb512("BIO", "OTHER"), "DUKES 'other fuels' (waste, process gases) included"],
+      ["Hydro", dbOp("Hydro"), gb512("HYDRO"), "Older and small schemes missing from REPD and GEM"],
+      ["Pumped hydro", dbOp("Pumped hydro"), gb512("PUMPED"), "REPD: Dinorwig 1,728 MW generating; DUKES uses 1,800"],
+      ["Batteries", dbOp("Batteries"), off("UK.DUKES.STORAGE.BATTERY.CAP"), "UK total (DUKES 5.16); REPD records lag commissioning. The forecast uses DESNZ's figure"],
+    ].filter((r) => r[2]);
+    const auditRows = AUDIT.map(([t, db, o, why]) => {
+      const gap = o.v > 0 ? db / o.v - 1 : NaN;
+      return [t, n0(db), n0(o.v), Number.isFinite(gap) ? `${gap >= 0 ? "+" : ""}${n0(100 * gap)}%${Math.abs(gap) > 0.1 ? " ⚑" : ""}` : "–", h("span", { class: "small" }, why)];
+    });
+    const chp = off("UK.DUKES.CHP.ALL.CHP_GQ", "UK.DUKES.CHP.ALL.CHP_OTHER");
+    const offDate = (AUDIT[0] || [])[2] ? fmt.date(AUDIT[0][2].d) : "";
     const caps = dr.filter((r) => r.m.endsWith("-12") || r.m === dr[dr.length - 1].m);
     const ca = P.capacity_assumptions || {};
     paper.append(section("Projects and capacity",
       p(`The project database holds ${fmt.big(d.counts.projects)} projects worldwide; Table ${tabN + 1} summarises GB. The forecast turns the GB pipeline into a capacity path (Figure ${figN + 1}): wind rises from about ${n0(drYear(y1, "wind_gw"))} GW in ${y1} to ${n0(drYear(+h10.a.slice(0, 4), "wind_gw"))} GW in ${h10.a.slice(0, 4)}, solar from ${n0(drYear(y1, "solar_gw"))} to ${n0(drYear(+h10.a.slice(0, 4), "solar_gw"))} GW, and nuclear moves from ${n0(drYear(y1, "nuclear_gw"), 1)} to ${n0(drYear(+h10.a.slice(0, 4), "nuclear_gw"), 1)} GW as AGR stations close and Hinkley Point C starts. `
         + "Probabilities and lead times come from the history of consented projects, by technology and size, capacity-weighted."),
-      Object.keys(pj).length ? T("GB projects by technology (MW)", tbl(["Technology", "Operational", "Pipeline (consented, planned, under construction)", "Projects"],
-        Object.entries(pj).sort((a, b) => (b[1].op + b[1].pipe) - (a[1].op + a[1].pipe)).map(([t, v]) => [t, n0(v.op), n0(v.pipe), n0(v.n)]))) : null,
+      Object.keys(pj).length ? T(`${area} capacity by technology (MW)`, tbl(["Technology", "Operational", "Under construction", "Consented", "Planned", "Projects"],
+        Object.entries(pj).sort((a, b) => b[1].op - a[1].op).map(([t, v]) => [t, n0(v.op), n0(v.cons), n0(v.cons_ok), n0(v.plan), n0(v.n)])),
+        (area === "GB" ? "Great Britain: Northern Ireland is left out (it is in the all-island market). " : "The whole UK, including Northern Ireland. ")
+        + "Renewables and batteries from the government's Renewable Energy Planning Database (REPD), gas and nuclear from Global Energy Monitor, merged so each project counts once. "
+        + "Nuclear at net capacity (IAEA / World Nuclear Association). "
+        + (Number.isFinite(solarAll) ? `Solar: REPD lists sites over 150 kW; the small-scale row is DESNZ's GB total (${n0(solarAll / 1000, 1)} GW, ${fmt.date(d.solar_all.d)}) less those sites. ` : "Solar: REPD lists sites over 150 kW only; rooftops are not included. ")
+        + "Batteries: REPD records lag commissioning, so the operational figure is low (Table " + (tabN + 2) + " gives DESNZ's count). "
+        + "Gas and oil: the power stations in DUKES Table 5.11, plus industrial CHP and small engines from Global Energy Monitor. Planned: applications awaiting a decision and announced projects. Retired, cancelled and shelved projects are not counted.") : null,
+      auditRows.length && area === "GB" ? T(`Check against official statistics: GB operating capacity (MW)`,
+        tbl(["Technology", "This database", `DUKES (${offDate})`, "Difference", "Why"], auditRows, "rtable-audit"),
+        "DUKES Table 5.12 (installed capacity, all generators, Great Britain, end of year) and 5.16 (grid-scale batteries, UK). "
+        + "This database is as of the latest update, so additions since the year end show as a positive difference. ⚑ more than 10% apart. "
+        + (chp ? `Combined heat and power, all fuels: ${n0(chp.v)} MW in the UK (DUKES 5.15), counted within the rows above.` : "")) : null,
       F("GB low-carbon capacity in the central forecast (GW, end of year) and low-carbon share of generation", chart(220, { type: "bar",
         data: { labels: caps.map((r) => r.m.slice(0, 4)), datasets: [
           { label: "Wind", data: caps.map((r) => +r.wind_gw), backgroundColor: C.teal, stack: "c" },
@@ -275,7 +337,7 @@ App.register({
             { type: "line", label: "Total", data: pys.map((y) => pestelAdj(y)), borderColor: INK, borderWidth: 2, pointRadius: 2, stack: "t" }] },
           options: { scales: { x: { stacked: true }, y: { stacked: true, title: { display: true, text: unit } } } } })),
         T(`Leading factors in each category (effect in ${pys[0]}, ${unit})`, tbl(["Category", "Factor", "Weight", "News", `${pys[0]} effect`, "Assessment"],
-          top.flatMap(([c, its]) => its.map((i, k) => [k ? "" : c, i.name, `${n0(i.weight)}%`, n0(i.n_articles), i.kind === "risk" ? "risk (range only)" : sgn(score(i.item_key, pys[0])), h("span", { class: "small" }, i.rationale || "")]))), "Weight: share within its category (60% news, 40% the 2025 workbook's importance).")));
+          top.flatMap(([c, its]) => its.map((i, k) => [k ? "" : c, i.name, `${n0(i.weight)}%`, n0(i.n_articles), i.kind === "risk" ? "risk (range only)" : sgn(score(i.item_key, pys[0])), h("span", { class: "small" }, i.rationale || "")])), "rtable-pestel"), "Weight: share within its category (60% news, 40% the 2025 workbook's importance).")));
     }
 
     // ------------------------------------------------------------------ 8 scenarios
@@ -300,10 +362,11 @@ App.register({
       const short = (m) => m.name.replace(" (this system)", "").split(" (")[0];
       const OC = [C.blue, C.light, C.gold, C.teal, C.red, C.green, C.purple, C.orange];
       paper.append(section("Comparison with other forecasts",
-        p(`${outlook.meta.status} The synthesis is the plain average of the models included (${(outlook.meta.included || []).length}); all figures are converted to ${M.mode === "real" ? `${ref} money` : "money of the day"} with ONS CPI.`),
+        synOutside ? null : p(`No outside forecast is within ${outlook.meta.max_age_months || 12} months old, so the synthesis would only repeat UKPP's own forecast and is not shown. The older editions below are for reference.`),
+        synOutside ? p(`${outlook.meta.status} The synthesis is the plain average of the models included (${(outlook.meta.included || []).length}); all figures are converted to ${M.mode === "real" ? `${ref} money` : "money of the day"} with ONS CPI.`) : null,
         F(`Annual GB baseload price by model and the synthesis (${unit})`, chart(230, { type: "line", data: { labels: sy.map(String), datasets: [
           ...models.map((m, i) => ({ label: short(m), data: sy.map((y) => val(m.code, y)), borderColor: OC[i % OC.length], borderWidth: m.code === "UKPP" ? 2.5 : 1.4, borderDash: m.kind === "own" ? [] : [5, 4], pointRadius: 1.5 })),
-          { label: "Synthesis", data: sy.map((y) => synYear[y]), borderColor: INK, borderWidth: 3, pointRadius: 2 }] },
+          ...(synOutside ? [{ label: "Synthesis", data: sy.map((y) => synYear[y]), borderColor: INK, borderWidth: 3, pointRadius: 2 }] : [])] },
           options: { scales: { y: { title: { display: true, text: unit } } } } })),
         T(`Annual averages by model (${unit})`, tbl(["Year", ...models.map(short), "Synthesis", "UKPP vs others"],
           outlook.synthesis.map((r) => [String(r.year), ...models.map((m) => gbp(val(m.code, +r.year))), gbp(synYear[+r.year]), `${pct(+r.deviation)}${+r.diverges ? " ⚑" : ""}`])),

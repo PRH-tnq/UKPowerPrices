@@ -23,3 +23,5 @@ ALTER TABLE forecast_driver ADD COLUMN IF NOT EXISTS storage_gw    DOUBLE NULL;
 ALTER TABLE forecast_driver ADD COLUMN IF NOT EXISTS surplus_share DOUBLE NULL;
 -- forecast_skill.model now also holds 'long_monthly' / 'long_hourly' (the long-term model not in use)
 ALTER TABLE forecast_skill MODIFY COLUMN model VARCHAR(16) NOT NULL;
+
+INSERT IGNORE INTO schema_migrations (version) VALUES ('009_forecast_ledger');

@@ -9,6 +9,9 @@
 3. The kept record is the preferred source; milestones and attributes move to it; empty fields are filled;
    'also_listed_as' records the merged record.
 4. affected_sources resends both sides of a merge and of any merge that appeared or went.
+5. Power stations: a coal-to-biomass conversion dated differently by two sources (Drax), a station measured
+   differently (Dinorwig 2,016 / 1,728 MW), units of one plant against one plant record (Lynemouth), an offshore
+   wind farm placed at its array and its landfall 16 km apart (Moray West), a manual merge (manual_merges.csv).
 """
 from __future__ import annotations
 
@@ -52,6 +55,20 @@ ROWS = [
     # same-source double entry (REPD re-filed): merged
     (20, "Brigg Solar", None, "solar_pv", "GBR", 30.0, 53.55, -0.49, "REPD", None, "R20"),
     (21, "Brigg Solar", None, "solar_pv", "GBR", 30.0, 53.55, -0.49, "REPD", None, "R21"),
+    # stations
+    (30, "Drax power station", "1", "bioenergy", "GBR", 645.0, 53.7360, -0.9960, "GEM_BIO", None, "B30"),
+    (31, "Drax Biomass Power Station - Unit 1", None, "bioenergy", "GBR", 645.0, 53.7370, -0.9900, "REPD", None, "R31"),
+    (32, "Dinorwig hydroelectric plant", None, "pumped_hydro", "GBR", 2016.0, 53.1180, -4.1140, "GEM_HYDRO", None, "H32"),
+    (33, "Dinorwig", None, "pumped_hydro", "GBR", 1728.0, 53.1190, -4.1150, "REPD", None, "R33"),
+    (34, "Lynemouth power station", "1", "bioenergy", "GBR", 140.0, 55.2050, -1.5200, "GEM_BIO", None, "B34"),
+    (35, "Lynemouth power station", "2", "bioenergy", "GBR", 140.0, 55.2050, -1.5200, "GEM_BIO", None, "B35"),
+    (36, "Lynemouth power station", "3", "bioenergy", "GBR", 140.0, 55.2050, -1.5200, "GEM_BIO", None, "B36"),
+    (37, "Lynemouth Power Station", None, "bioenergy", "GBR", 420.0, 55.2100, -1.5250, "REPD", None, "R37"),
+    (38, "Moray West Offshore Wind Farm Project", None, "wind_offshore", "GBR", 882.0, 58.0699, -3.3131, "REPD", None, "R38"),
+    (39, "Moray West Offshore wind farm", None, "wind_offshore", "GBR", 882.0, 58.1069, -3.0500, "GEM_WIND", None, "G39"),
+    # manual: GEM lists one farm under two names 9 km apart
+    (40, "European Offshore Wind Deployment Centre (EOWDC)", None, "wind_offshore", "GBR", 96.8, 57.1462, -2.0728, "REPD", None, "2505"),
+    (41, "Aberdeen Offshore wind farm", None, "wind_offshore", "GBR", 97.0, 57.2225, -1.9728, "GEM_WIND", None, "G100000925669"),
 ]
 
 
@@ -62,6 +79,8 @@ def frames():
         (1, "planning_approved", 1, "2022-05-01", "day", 0, None),
         (14, "commissioned", 1, "1995-01-01", "year", 0, None),
         (15, "commissioned", 52, "2016-01-01", "year", 0, None),
+        (30, "commissioned", 54, "1974-07-01", "year", 0, None),
+        (31, "commissioned", 1, "2013-04-01", "day", 0, None),
     ], columns=["project_id", "milestone", "source_id", "event_date", "date_precision", "is_estimate", "note"])
     a = pd.DataFrame([(2, "module_type", 52, "bifacial", None, None, "GEM_SOLAR")],
                      columns=["project_id", "attr_key", "source_id", "value_text", "value_num", "unit", "_src"])
@@ -80,6 +99,11 @@ def main():
         assert i not in to and i not in to.values(), f"record {i} must not merge"
     assert to.get(21) == 20 or to.get(20) == 21, "REPD double entry merges"
     assert D.clean_name("Llanwern (Nextenergy) Solar Farm & Battery Storage") == "llanwern"
+    assert to.get(30) == 31, "Drax: GEM dates the coal unit, REPD its biomass conversion - same station"
+    assert to.get(32) == 33 and "D same station" in mp.set_index("dup_id").at[32, "rule"], "Dinorwig, measured differently"
+    assert to.get(37) in (34, 35, 36) and not {34, 35, 36} & set(to), "Lynemouth: the plant record merges into a unit"
+    assert to.get(39) == 38, "Moray West: array and landfall 16 km apart"
+    assert to.get(41) == 40 and mp.set_index("dup_id").at[41, "rule"].startswith("M manual"), "manual merge"
 
     ids = {"REPD": 1, "GEM_SOLAR": 52, "GEM_WIND": 53}
     p2, m2, a2 = D.apply(p, m, a, mp, ids)

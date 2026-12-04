@@ -5,10 +5,11 @@ App.register({
     const { h, fmt, api } = App;
     const st = {
       q: params.q || "", sector: params.sector || "", technology: params.technology || "", status: params.status || "",
-      region: params.region || "", country: params.country || "", source: params.source || "", min_mw: params.min_mw || "",
+      region: params.region || "", country: params.country || "", nation: params.nation || "", source: params.source || "", min_mw: params.min_mw || "",
       ms: params.ms || "", ms_from: params.ms_from || "", ms_to: params.ms_to || "", sort: params.sort || "capacity", page: Number(params.page || 1),
     };
     const facets = await api("projects.facets");
+    const NATION = { ENG: "England", SCT: "Scotland", WLS: "Wales", NIR: "Northern Ireland" };
     const opt = (rows, labelFn) => [["", "All"], ...rows.map((r) => [r.v, `${labelFn ? labelFn(r) : fmt.label(r.v)} (${fmt.big(r.n)})`])];
     const q = h("input", { type: "search", value: st.q, placeholder: "Name, operator or owner", "aria-label": "Search projects" });
     q.addEventListener("input", App.debounce(() => { st.q = q.value; st.page = 1; load(); }, 350));
@@ -34,6 +35,8 @@ App.register({
         h("label", { class: "field" }, "Status", App.select(opt(facets.status), st.status, set("status"))),
         h("label", { class: "field" }, "Region", App.select(opt(facets.region), st.region, set("region"))),
         h("label", { class: "field" }, "Country", App.select(opt(facets.country, (r) => r.label || r.v), st.country, set("country"))),
+        (facets.nation || []).length ? h("label", { class: "field", title: "Within the UK. Great Britain = England, Scotland and Wales; Northern Ireland is in the all-island market." },
+          "UK nation", App.select(opt(facets.nation, (r) => NATION[r.v] || r.v), st.nation, set("nation"))) : null,
         h("label", { class: "field" }, "Source", App.select(opt(facets.source, (r) => r.label), st.source, set("source"))),
         h("label", { class: "field" }, "Min MW", minMw),
         h("label", { class: "field" }, "Milestone", App.select(milestones, st.ms, set("ms"))),
@@ -42,7 +45,7 @@ App.register({
         h("div", { class: "panel" }, h("div", { class: "panel-head" }, h("h2", {}, "Capacity by status"), h("span", { class: "muted" }, "Projects matching the filters")), statusChart),
         h("div", { class: "panel" }, h("div", { class: "panel-head" }, h("h2", {}, "Lifecycle events per year"), h("span", { class: "muted" }, "MW reaching each milestone")), yearChart)),
       h("div", { class: "panel" }, tableEl),
-      h("p", { class: "note" }, "Totals here are the raw register and can double count where two sources cover the same asset (for example REPD and GEM in Great Britain). The Capacity page applies source precedence. Year-only dates are placed at 1 July."));
+      h("p", { class: "note" }, "Where two sources list the same project (for example REPD and Global Energy Monitor in Great Britain) the records are merged into one, and the project page lists the others under 'also listed as'. UK reactors are at net capacity. Year-only dates are placed at 1 July."));
 
     const STATUS_ORDER = ["announced", "pre_permit", "permitted", "fid", "construction", "operating", "mothballed", "shelved", "cancelled", "retired", "unknown"];
     async function load() {
@@ -120,7 +123,7 @@ App.register({
               fact("Capacity", p.capacity_value ? `${fmt.auto(+p.capacity_value)} ${p.capacity_unit || ""}` : null),
               fact("Storage", p.storage_mwh ? `${fmt.auto(+p.storage_mwh)} MWh${p.duration_h ? `, ${fmt.num(+p.duration_h, 1)} h` : ""}` : null),
               fact("Reserves", p.reserves_oil_mmbbl || p.reserves_gas_bcm ? `${p.reserves_oil_mmbbl ? fmt.auto(+p.reserves_oil_mmbbl) + " mmbbl oil" : ""} ${p.reserves_gas_bcm ? fmt.auto(+p.reserves_gas_bcm) + " bcm gas" : ""}` : null),
-              fact("Location", [p.location_text, p.admin_area, p.country_iso3].filter(Boolean).join(", ")),
+              fact("Location", [p.location_text, p.admin_area, NATION[p.uk_nation], p.country_iso3].filter(Boolean).join(", ")),
               fact("Coordinates", map), fact("On/offshore", p.onshore_offshore !== "unknown" ? fmt.label(p.onshore_offshore) : null),
               fact("Operator", p.operator), fact("Owners", p.owners), fact("Developer", p.developer), fact("EPC", p.epc_contractor),
               fact("Offtaker", p.offtaker), fact("Revenue model", p.revenue_model), fact("CfD round", p.cfd_round),

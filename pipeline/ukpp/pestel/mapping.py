@@ -200,6 +200,6 @@ def run(cfg, lake, items: list[dict], window_days: int = 400, limit: int | None 
         left = todo[~todo["uid"].isin(set(ms.read()["uid"]))]
         nr = ms.add(fallback_map(left, items))
         log.warning("pestel: Claude mapping failed (%s); %d articles mapped by news category instead", err, nr)
-        return {"mapped": n + nr, "todo": len(todo), "cost": round(cost, 3), "method": "rules (Claude failed)", "error": err}
+        return {"mapped": n + nr, "todo": len(todo), "cost": round(cost, 3), "method": "rules (UKPP model mapping failed)", "error": err}
     log.info("pestel: %d articles mapped, about $%.2f", n, cost)
     return {"mapped": n, "todo": len(todo), "cost": round(cost, 3), "method": model}

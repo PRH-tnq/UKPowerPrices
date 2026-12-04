@@ -72,3 +72,5 @@ CREATE TABLE IF NOT EXISTS pestel_effect (
   share         DOUBLE NULL,               -- the category's attribution share that year
   PRIMARY KEY (year, category)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT IGNORE INTO schema_migrations (version) VALUES ('007_outlook');

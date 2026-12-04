@@ -1,0 +1,6 @@
+# Merges no rule in dedup.py can safely find. One line per record to merge away (dup) into the record kept.
+# Records are identified by source and that source's own id (REPD reference, GEM unit id). Checked 2026-12-04.
+dup_src,dup_record_id,keep_src,keep_record_id,reason
+REPD,2541,GEM_WIND,G100000920133,"REPD lists Dogger Bank A and B as one 2,400 MW record; GEM lists A (operating) and B (construction) separately"
+REPD,2517,GEM_WIND,G100000920135,"REPD places Dogger Bank C at its former Teesside A site, 84 km from GEM's point for the same farm"
+GEM_WIND,G100000925669,REPD,2505,"GEM lists the 96.8 MW Aberdeen Bay farm twice: as EOWDC and as Aberdeen Offshore"

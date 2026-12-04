@@ -70,9 +70,25 @@ return [
                 $grc = array_column($tryAll('SELECT verdict v, COUNT(*) n FROM granger_result WHERE run_id = ? AND verdict IS NOT NULL GROUP BY verdict', [(int)$scan['id']]), 'n', 'v');
             }
 
-            // projects: GB pipeline by technology and status
+            // projects: Great Britain (the UK without Northern Ireland, which is in the all-island market) by
+            // technology and status; the UK as a whole until migration 010 has added uk_nation
             $projects = $tryAll('SELECT technology, status, COUNT(*) n, SUM(capacity_mw) mw FROM project
-                                 WHERE country_iso3 = "GBR" AND capacity_mw IS NOT NULL GROUP BY technology, status');
+                                 WHERE country_iso3 = "GBR" AND (uk_nation IS NULL OR uk_nation <> "NIR")
+                                   AND capacity_mw IS NOT NULL GROUP BY technology, status');
+            $projectsArea = 'GB';
+            if (!$projects) {
+                $projects = $tryAll('SELECT technology, status, COUNT(*) n, SUM(capacity_mw) mw FROM project
+                                     WHERE country_iso3 = "GBR" AND capacity_mw IS NOT NULL GROUP BY technology, status');
+                $projectsArea = 'UK';
+            }
+            // official statistics the database is checked against (DUKES 5.11, 5.12, 5.15, 5.16): latest value of each
+            $official = $tryAll('SELECT s.code, o.obs_date d, o.value v FROM series s
+                                 JOIN observation_daily o ON o.series_id = s.id
+                                 WHERE s.code LIKE "UK.DUKES.%"
+                                   AND o.obs_date = (SELECT MAX(o2.obs_date) FROM observation_daily o2 WHERE o2.series_id = s.id)');
+            // all solar in GB including rooftops (DESNZ), to show what the project lists leave out
+            $solarAll = $tryOne('SELECT o.obs_date d, o.value v FROM observation_daily o JOIN series s ON s.id = o.series_id
+                                 WHERE s.code = "UK.DESNZ.SOLAR.CAP" ORDER BY o.obs_date DESC LIMIT 1');
 
             // PESTEL
             $pestel = null;
@@ -112,7 +128,8 @@ return [
                                    'monthly' => $fm, 'drivers' => $drivers, 'skill' => $skill],
                     'market' => ['monthly' => $monthly, 'daily' => $daily, 'series' => $series],
                     'drivers' => ['scan' => $scan, 'correlations' => $corr, 'granger' => $gr, 'granger_counts' => $grc],
-                    'projects' => $projects, 'pestel' => $pestel, 'outlook' => $outlook,
+                    'projects' => $projects, 'projects_area' => $projectsArea, 'solar_all' => $solarAll, 'official' => $official,
+                    'pestel' => $pestel, 'outlook' => $outlook,
                     'sources' => $sources, 'counts' => $counts];
         },
     ],

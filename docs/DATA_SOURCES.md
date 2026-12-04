@@ -82,6 +82,60 @@ them, and an `also_listed_as` attribute names each merged record. `python -m ukp
 merges.csv` lists the merges for review. First run on the real data: 18,826 records merged (about 5,400 in GB,
 mostly GEM solar and wind entries already in REPD), 262,891 records becoming 244,065 projects.
 
+Added 4 Dec 2026, after checking GB totals against DESNZ, IAEA and industry figures: power stations that sources
+measure or date differently (Drax: GEM dates the 1970s coal units, REPD their biomass conversions; Dinorwig
+2,016 / 1,728 MW) merge when one name contains the other within 2 km and 15%; a plant listed as units by one
+source and as one record by another (Lynemouth 3 x 140 / 420 MW) merges into the units; offshore wind farms may
+be up to 60 km apart (array point vs landfall: Moray West). Pairs no rule can safely find are listed, each with a
+reason, in `pipeline/ukpp/projects/manual_merges.csv` (Dogger Bank A/B/C, the Aberdeen Bay farm GEM lists twice).
+
+### DUKES: official power station list and capacity totals (manual, yearly)
+
+The Digest of UK Energy Statistics (DESNZ, end of July). From the DUKES chapter 5 page download, as Excel, into
+`data/inbox/manual/` (any name containing "DUKES" or "5.1x"); each file is read once (`projects/dukes.py`):
+
+| Table | What it gives | How it is used |
+|---|---|---|
+| 5.11 Power stations in the UK | every major producer's station: owner, type, fuel, MW, place, year; closures and conversions | gas, oil, coal, hydro and pumped storage stations become project records (source DUKES); closures since 2015 are placed from the earlier editions inside the workbook |
+| 5.12 Plant installed capacity | MW by technology, transmission / distribution, for GB, NI and the UK, by year end | series `UK.DUKES.CAP512.<GB/NI/UK>.<TRANS/DIST>.<tech>`; the report's check table |
+| 5.15 CHP | CHP and thermal capacity of major producers and autogenerators | series `UK.DUKES.CHP.*` |
+| 5.16 Energy storage | battery and pumped storage capacity, input, output | series `UK.DUKES.STORAGE.*`; the forecast's battery path |
+
+Rule F of the merge (`dedup.py`) puts each GEM or REPD gas, oil, coal, hydro or pumped storage record of a
+built station into the DUKES station (by place within 2.5 km, by name within 30 km, or by an exact name and size
+anywhere - DUKES and GEM each misplace a few stations by tens of kilometres; units shared between two stations on one site so each station's
+units add up to its DUKES capacity; planned units and plants next door left apart). The DUKES record is kept:
+its capacity and status win (Peterhead 1,180 MW usable, not GEM's 1,840; Corby mothballed in 2025). GEM sites
+not in DUKES remain: industrial CHP and small engines, which DUKES counts only as 'other generators'. The step
+series keep GEM's unit history for thermal plant (DUKES dates are year-only and closures go back only to 2015).
+
+Batteries in the forecast: REPD lists fewer batteries than DESNZ counts (5.2 against 7.5 GW at the end of 2025).
+The gap at DESNZ's latest year end is added to the REPD path and fades over 18 months as REPD's construction
+pipeline catches up; the weather years' battery levels use DESNZ's figures too.
+
+A reminder asks for the new tables from 1 August each year.
+
+Hydro and pumped storage: DUKES lists 125 hydro and 4 pumped storage stations (Dinorwig 1,800, Cruachan 440,
+Ffestiniog 360, Foyers 300 MW); REPD adds the small schemes. Planned pumped storage schemes listed by both REPD
+and GEM under different names are merged by the large-project rule (same size within 2 km: Red John / Loch na
+Cathrach, Glen Earrach / Balmacaan Estate) or by name within 30 km (Earba). Where DUKES's grid reference for a
+merged station is more than 5 km from REPD's, REPD's is used (Tummel).
+
+### Corrections on top of the sources
+
+`pipeline/ukpp/projects/corrections.py`, applied wherever projects are used (database, capacity series, forecast):
+
+* **UK nation** (`project.uk_nation`: ENG, SCT, WLS, NIR) from REPD's country, GEM's state, else the coordinates.
+  Northern Ireland is in the all-island market, so GB totals, the `*.GB` capacity series and the forecast leave it
+  out (about 1.2 GW of onshore wind and 2 GW of gas). `*.GBR` series remain the whole UK.
+* **Nuclear at net capacity**: GEM gives each reactor's gross design rating (Sizewell B 1,250 MW); the grid sees
+  the net (1,198 MW). Every UK reactor in the World Nuclear Association / IAEA PRIS database is set to its net
+  figure (operating fleet 5,883 MW); the gross figure is kept as the attribute `capacity_gross_mw`.
+
+Known gaps, stated in the report's capacity table and measured in its check against DUKES 5.12: REPD lists solar
+sites over 150 kW only (rooftops come from the DESNZ series) and onshore wind over 150 kW; its battery records
+lag commissioning; older small hydro schemes are in neither REPD nor GEM.
+
 ### Adding a paid feed later
 
 Source id 91 (`PAID_1`) is reserved and already ranked first in precedence. Write a loader in

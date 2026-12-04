@@ -52,6 +52,8 @@ def migrate(conn) -> list[str]:
         with conn.cursor() as cur:
             for stmt in split_sql(f.read_text(encoding="utf-8")):
                 cur.execute(stmt)
+            # recorded here too, so a migration file without its own INSERT is not applied again on every sync
+            cur.execute("INSERT IGNORE INTO schema_migrations (version) VALUES (%s)", (version,))
         conn.commit()
         ran.append(version)
     return ran
@@ -87,18 +89,27 @@ def upsert(conn, table: str, rows: list[dict], cols: list[str], key_cols: list[s
             chunk = [tuple(_clean(r.get(c)) for c in cols) for r in rows[i:i + batch]]
             cur.executemany(sql, chunk)
             n += len(chunk)
+            if (i // batch) % 10 == 9:
+                conn.commit()                   # commit as it goes: one huge transaction can outlast the server
     conn.commit()
     return n
 
 
-def delete_in(conn, table: str, col: str, values: list) -> int:
+def delete_in(conn, table: str, col: str, values: list, chunk: int = 5000) -> int:
+    """Delete the rows whose `col` is in `values`, `chunk` rows at a time, committing each: removing a whole
+    source's projects at once (with their dates and attributes, by cascade) can run past the server's time limit
+    and drop the connection."""
     if not values:
         return 0
     n = 0
     with conn.cursor() as cur:
         for i in range(0, len(values), 500):
             part = values[i:i + 500]
-            cur.execute(f"DELETE FROM `{table}` WHERE `{col}` IN (" + ",".join(["%s"] * len(part)) + ")", part)
-            n += cur.rowcount
-    conn.commit()
+            sql = f"DELETE FROM `{table}` WHERE `{col}` IN (" + ",".join(["%s"] * len(part)) + f") LIMIT {int(chunk)}"
+            while True:
+                cur.execute(sql, part)
+                conn.commit()
+                n += cur.rowcount
+                if cur.rowcount < chunk:
+                    break
     return n

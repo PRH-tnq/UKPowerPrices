@@ -1,5 +1,8 @@
 """Future GB wind, solar and nuclear capacity from the project database.
 
+Great Britain only: Northern Ireland's projects are left out (it is in the all-island market), and UK reactors
+are at net capacity (projects/corrections.py).
+
 For each technology group the source with the most operating capacity in GB is used (REPD for wind and
 solar, the GEM nuclear tracker for nuclear), so projects are not counted twice.
 
@@ -39,9 +42,11 @@ SPREAD_MONTHS = {"wind_offshore": (30, 60, 72), "nuclear": (36, 96, 120)}
 
 def _load(lake):
     root = lake.root / "projects"
+    from ..projects import corrections
     p = pd.read_parquet(root / "project.parquet")
     m = pd.read_parquet(root / "milestone.parquet")
-    p = p[p["country_iso3"] == "GBR"].copy()
+    p = corrections.prepare(p[p["country_iso3"] == "GBR"].copy())   # net nuclear capacity, UK nation
+    p = p[corrections.is_gb(p)].copy()                               # GB market: Northern Ireland left out
     p["mw"] = pd.to_numeric(p["capacity_mw"], errors="coerce").fillna(0.0)
     m = m[m["project_id"].isin(p["id"])].copy()
     m["d"] = pd.to_datetime(m["event_date"], errors="coerce")
@@ -234,19 +239,55 @@ def capacity_paths(lake, months: pd.DatetimeIndex, build_factor: float = 1.0) ->
         notes[group]["pace_limit_mw_per_year"] = None if not np.isfinite(limit_m) else round(limit_m * 12, 0)
         notes[group]["pipeline_mw_not_delivered_by_end"] = round(float(wanted.iloc[-1] - built), 0)
         out[group] = cap
+    if "storage" in out:
+        out["storage"], notes["storage_official"] = battery_calibration(lake, months, out["storage"], p, m)
     df = pd.DataFrame(out, index=months)
     log.info("forecast: capacity paths (MW, %s -> %s): %s", months[0].date(), months[-1].date(),
              "; ".join(f"{g} {df[g].iloc[0]:,.0f} -> {df[g].iloc[-1]:,.0f}" for g in df))
     return df, notes
 
 
+BATTERY_CATCH_UP_MONTHS = 18          # REPD's battery records trail commissioning; its pipeline catches up
+
+
+def battery_calibration(lake, months: pd.DatetimeIndex, path: pd.Series, p: pd.DataFrame, m: pd.DataFrame):
+    """Grid-scale batteries: REPD lists fewer than DESNZ counts (DUKES 5.16: 7.5 GW at the end of 2025 against
+    about 5 GW in REPD), because its records lag commissioning. The shortfall at DESNZ's latest year end is added
+    to the REPD path and fades out over BATTERY_CATCH_UP_MONTHS, as the projects REPD still shows under
+    construction come through its pipeline. Unchanged when the DUKES series is not in the lake."""
+    off = lake.read_daily(codes=["UK.DUKES.STORAGE.BATTERY.CAP"])
+    if off.empty:
+        return path, {"included": False, "note": "DUKES 5.16 not loaded"}
+    off = off.assign(obs_date=pd.to_datetime(off["obs_date"])).sort_values("obs_date")
+    d, official = off["obs_date"].iloc[-1], float(off["value"].iloc[-1])
+    bat = p[p["technology"] == "battery"]
+    on = _first(m[m["project_id"].isin(bat["id"])], "commissioned", 0)
+    listed = float(bat[(bat["status"].isin(["operating", "retired", "mothballed"]))
+                       & bat["id"].map(on).le(d)]["mw"].sum())
+    gap = max(official - listed, 0.0)
+    k = ((months.year - d.year) * 12 + (months.month - d.month)).values
+    fade = np.clip(1 - k / BATTERY_CATCH_UP_MONTHS, 0, 1)
+    return path + gap * fade, {"included": True, "as_of": str(d.date()), "desnz_mw": round(official),
+                               "repd_listed_mw": round(listed), "gap_mw": round(gap),
+                               "fades_over_months": BATTERY_CATCH_UP_MONTHS}
+
+
+def official_battery_by_year(lake) -> dict:
+    """DESNZ grid-scale battery capacity at each year end, MW (DUKES 5.16), or {}."""
+    off = lake.read_daily(codes=["UK.DUKES.STORAGE.BATTERY.CAP"])
+    return {pd.Timestamp(d).year: float(v) for d, v in zip(off["obs_date"], off["value"])} if len(off) else {}
+
+
 def small_solar_path(lake, months: pd.DatetimeIndex, build_factor: float = 1.0) -> tuple[pd.Series, dict]:
     """Rooftop and other small solar that REPD does not list: DESNZ's total capacity minus REPD's operating
     capacity, carried forward from its latest value at its trend over the last 24 months (never negative).
     Zero when the DESNZ series (fetchers/desnz.py) is not in the lake yet."""
-    d = lake.read_daily(codes=["UK.DESNZ.SOLAR.CAP", "CAP.OPER.SOLAR.GBR"])
+    d = lake.read_daily(codes=["UK.DESNZ.SOLAR.CAP", "CAP.OPER.SOLAR.GB", "CAP.OPER.SOLAR.GBR"])
     if d.empty or "UK.DESNZ.SOLAR.CAP" not in set(d["series_code"]):
         return pd.Series(0.0, index=months), {"included": False, "note": "no DESNZ solar data yet"}
+    # DESNZ's figure is for Great Britain: subtract GB's listed sites (the UK series only until GB is built)
+    gb = "CAP.OPER.SOLAR.GB" if "CAP.OPER.SOLAR.GB" in set(d["series_code"]) else "CAP.OPER.SOLAR.GBR"
+    d = d[d["series_code"].isin(["UK.DESNZ.SOLAR.CAP", gb])].replace({"series_code": {gb: "CAP.OPER.SOLAR.GBR"}})
     w = d.pivot_table(index="obs_date", columns="series_code", values="value")
     w.index = pd.to_datetime(w.index)
     w = w.reindex(pd.date_range(w.index.min(), w.index.max(), freq="D")).ffill().resample("MS").last()

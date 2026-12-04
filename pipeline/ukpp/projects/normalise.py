@@ -126,6 +126,9 @@ def region_rows() -> list[dict]:
     for iso3, r in sorted(by_iso3.items()):
         rows.append(dict(code=iso3, name=r["name"], level="country",
                          parent_code=r["continent"].upper().replace(" ", "_"), iso2=r["iso2"]))
+    # the GB electricity market: the UK without Northern Ireland (capacity series *.GB, projects/rollup.py)
+    rows.append(dict(code="GB", name="Great Britain (UK excluding Northern Ireland)", level="zone",
+                     parent_code="GBR", iso2=None))
     return rows
 
 

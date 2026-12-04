@@ -18,6 +18,9 @@ Double counting: several sources cover the same assets (REPD + GEM in GB,
 EIA-860 + GEM in the US, GEM single trackers + the Integrated Power Tracker).
 For each (country, technology group) only the highest-priority source that
 has data is used. The choice is logged and stored in the series description.
+
+Regions: GLOBAL, continent, sub-region, each focus country (ISO3, e.g. GBR = the UK) and GB (the UK without
+Northern Ireland, which is in the all-island market). Corrections (projects/corrections.py) are applied first.
 """
 from __future__ import annotations
 
@@ -31,7 +34,7 @@ from ..runlog import log
 from .normalise import tech_group
 
 # lower = preferred
-SOURCE_PRIORITY = {"PAID_1": 0, "REPD": 1, "EIA860": 1, "GEM_SOLAR": 2, "GEM_WIND": 2, "GEM_HYDRO": 2,
+SOURCE_PRIORITY = {"PAID_1": 0, "REPD": 1, "EIA860": 1, "DUKES": 1, "GEM_SOLAR": 2, "GEM_WIND": 2, "GEM_HYDRO": 2,
                    "GEM_BIO": 2, "GEM_GEO": 2, "GEM_NUCLEAR": 2, "GEM_COAL": 2, "GEM_GOGPT": 2,
                    "GEM_GOGET": 2, "GEM_GGIT": 2, "GEM_GIPT": 3}
 RENEW = {"SOLAR", "WIND_ON", "WIND_OFF", "HYDRO", "BIO", "GEO", "MARINE"}
@@ -57,7 +60,9 @@ def _best_dates(milestones: pd.DataFrame) -> pd.DataFrame:
 
 def select_sources(projects: pd.DataFrame) -> pd.DataFrame:
     """Keep only the preferred source per (country, tech_group)."""
-    p = projects.copy()
+    # DUKES lists current stations and recent closures only, with year-only dates: the step series keep GEM's
+    # unit-level history for thermal plant (the database still prefers DUKES for each station, dedup.py)
+    p = projects[projects["_src"] != "DUKES"].copy()
     p["_prio"] = p["_src"].map(SOURCE_PRIORITY).fillna(5)
     p["_cty"] = p["country_iso3"].fillna("UNK")
     best = p.groupby(["_cty", "tech_group"])["_prio"].transform("min")
@@ -120,7 +125,8 @@ def build(lake, cfg) -> int:
     if projects.empty:
         log.info("rollup: no projects loaded")
         return 0
-    projects = projects.copy()
+    from . import corrections
+    projects = corrections.prepare(projects.copy())        # UK nation, net nuclear capacity
     projects["tech_group"] = projects["technology"].map(tech_group)
     for c in ("capacity_mw", "storage_mwh", "capacity_value", "reserves_oil_mmbbl", "reserves_gas_bcm"):
         projects[c] = pd.to_numeric(projects[c], errors="coerce")
@@ -155,7 +161,7 @@ def build(lake, cfg) -> int:
         ev = _events(frame, dates, baseline, today)
         if ev.empty:
             continue
-        ev = ev.join(frame[["tech_group", "country_iso3", "region_code", "subregion_code"]], on="idx")
+        ev = ev.join(frame[["tech_group", "country_iso3", "region_code", "subregion_code", "uk_nation"]], on="idx")
         # tech aggregates
         groups = [ev]
         groups.append(ev[ev["tech_group"].isin(RENEW)].assign(tech_group="RENEW_ALL"))
@@ -165,7 +171,9 @@ def build(lake, cfg) -> int:
         regional = [ev.assign(region="GLOBAL"),
                     ev.dropna(subset=["region_code"]).assign(region=lambda x: x["region_code"]),
                     ev.dropna(subset=["subregion_code"]).assign(region=lambda x: x["subregion_code"]),
-                    ev[ev["country_iso3"].isin(focus)].assign(region=lambda x: x["country_iso3"])]
+                    ev[ev["country_iso3"].isin(focus)].assign(region=lambda x: x["country_iso3"]),
+                    # Great Britain (the GB market): the UK without Northern Ireland
+                    ev[(ev["country_iso3"] == "GBR") & (ev["uk_nation"].fillna("") != "NIR")].assign(region="GB")]
         ev = pd.concat(regional, ignore_index=True)
         if prefix in ("OIL", "GAS"):
             ev["code"] = "RES." + ev["metric"].str.replace("RES", "") + "." + prefix + "." + ev["region"]

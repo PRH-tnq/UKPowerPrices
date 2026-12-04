@@ -66,7 +66,10 @@ App.register({
     }
 
     // ---- synthesis, recomputed in the browser when the ticked models change (same rule as the pipeline)
+    // forecasts other than UKPP's own that are ticked and have values: with none, the synthesis would just repeat UKPP
+    const outsideTicked = () => [...include].filter((c) => !c.startsWith("UKPP") && c !== "ACTUAL" && Object.keys(centralOf(c)).length);
     function synth() {
+      const none = outsideTicked().length === 0;
       return years.map((y) => {
         const v = [...include].map((c) => [c, centralOf(c)[y]]).filter(([, x]) => Number.isFinite(x));
         const others = v.filter(([c]) => c !== "UKPP").map(([, x]) => x).sort((a, b) => a - b);
@@ -75,8 +78,8 @@ App.register({
         const u = centralOf("UKPP")[y];
         const dev = Number.isFinite(u) && Number.isFinite(med) && include.has("UKPP") ? u / med - 1 : NaN;
         const xs = v.map(([, x]) => x);
-        return { year: y, synthesis: xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : NaN,
-                 low: xs.length ? Math.min(...xs) : NaN, high: xs.length ? Math.max(...xs) : NaN, n: xs.length,
+        return { year: y, synthesis: xs.length && !none ? xs.reduce((a, b) => a + b, 0) / xs.length : NaN,
+                 low: xs.length && !none ? Math.min(...xs) : NaN, high: xs.length && !none ? Math.max(...xs) : NaN, n: xs.length,
                  med, dev, diverges: Number.isFinite(dev) && Math.abs(dev) > thr && others.length >= 2 };
       });
     }
@@ -85,6 +88,13 @@ App.register({
       banner.innerHTML = "";
       const div = rows.filter((r) => r.diverges);
       const old = shown.filter((m) => m.stale && include.has(m.code));
+      if (!outsideTicked().length) {
+        banner.className = "panel banner warn";
+        banner.append(h("strong", {}, "No outside forecast is in the synthesis, so it is not shown."),
+          ` Every third-party edition and the PESTEL workbook is more than ${meta.max_age_months || 12} months old, and the synthesis would just repeat UKPP. `
+          + "Tick an older model below to compare against it anyway, or save newer Aurora, Cornwall Insight or Bloomberg files in your Third Party folder and click Update all data.");
+        return;
+      }
       banner.className = "panel banner " + (div.length ? "warn" : "ok");
       banner.append(h("strong", {}, div.length
         ? `UKPP differs from the other models by more than ${fmt.num(100 * thr, 0)}% in ${div.map((r) => r.year).join(", ")}.`

@@ -48,7 +48,7 @@ App.register({
       risk: "Risk factor: adds uncertainty (shocks, volatility, weather) rather than shifting the central price. Its range widens the forecast's 10-90% band.",
       newFactor: "Added because the news kept naming a driver that was not in the catalogue.",
     };
-    const scoredBy = (m) => (m && m !== "rules" ? `scored by Claude (${m})` : "scored by rules (no Anthropic key)");
+    const scoredBy = (m) => (m && m !== "rules" ? "scored by the UKPP model (AI-assisted)" : "scored by rules (no Anthropic key)");
 
     // ---- header
     const runSel = d.runs.length > 1 ? App.select(d.runs.map((r) => [String(r.id), `${fmt.date(r.created_at)} ${r.created_at.slice(11, 16)}${r.id === d.runs[0].id ? " (latest)" : ""}`]),
@@ -68,7 +68,7 @@ App.register({
           h("p", {}, "Each Update maps new energy news to PESTEL factors. A factor's weight is the news about it, discounted by age " +
             `(half-life ${meta.half_life_days || 120} days) and scaled by relevance, strength and confidence. Each category gets factors in proportion to its share ` +
             "of the news (2 to 12; 36 in all), the loudest first. Bill-only factors (price caps, levies, retail rules) are shown but never used: they change bills, not the wholesale price."),
-          h("p", {}, "Claude scores each chosen factor's effect on the annual GB baseload price as a change from UKPP's own model, " +
+          h("p", {}, "The UKPP model (AI-assisted news scoring: an AI language model reads the news) scores each chosen factor's effect on the annual GB baseload price as a change from UKPP's own model, " +
             "which already covers gas prices, the wind/solar/nuclear build-out and demand growth. A category is rescored when it has new strong news, " +
             "a newly chosen factor, or scores more than 3 days old. Risk factors widen the range instead of moving the centre."),
           h("p", {}, "The forecast adds the credibility-weighted sum to its long-term model (fading in from day 45 to day 90), capped at 35% of the price, " +

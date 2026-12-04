@@ -61,6 +61,7 @@ App.register({
     const cmp = h("input", { type: "checkbox", checked: st.compare, onchange: (e) => { st.compare = e.target.checked; load(); } });
     const oth = h("input", { type: "checkbox", checked: st.others, onchange: (e) => { st.others = e.target.checked; load(); } });
     const chartEl = h("div", { class: "chart-box tall" });
+    const synNote = h("p", { class: "note warn", hidden: true });
     const headline = h("div", { class: "kpis" });
     const annualEl = h("div", {});
     const monthlyEl = h("div", {});
@@ -87,7 +88,7 @@ App.register({
         h("p", { class: "note" }, `Forecast made ${fmt.date(run.started_at)} from prices to ${fmt.date(run.as_of)}. `, run.summary || "")),
       headline,
       h("div", { class: "panel" }, h("div", { class: "panel-head" }, h("h2", {}, `GB baseload price (${M.perMWh()})`),
-        h("span", { class: "muted" }, "Line: median. Band: 10–90% range. Ctrl+scroll to zoom.")), chartEl,
+        h("span", { class: "muted" }, "Line: median. Band: 10–90% range. Ctrl+scroll to zoom.")), chartEl, synNote,
         h("p", { class: "note" }, `Up to ${run.blend_days ? run.blend_days[0] : 45} days ahead the forecast comes from the short-term model (recent prices, gas, wind, demand, interconnectors, European prices, news). It blends into the long-term model by day ${run.blend_days ? run.blend_days[1] : 90}, which works from gas prices and the build-out of wind, solar and nuclear in your project database. Beyond a few months it describes a range of outcomes, not a prediction of any one day.`)),
       h("div", { class: "panel" }, h("div", { class: "panel-head" }, h("h2", {}, "What drives this forecast"),
         h("span", { class: "muted" }, "Written from the model's own figures for the period and scenario shown")), storyEl),
@@ -100,7 +101,7 @@ App.register({
         h("div", { class: "panel" }, h("div", { class: "panel-head" }, h("h2", {}, "GB low-carbon capacity"), h("span", { class: "muted" }, "From your project database")), capEl)),
       h("div", { class: "panel" }, h("div", { class: "panel-head" }, h("h2", {}, "Monthly detail")), monthlyEl),
       h("div", { class: "panel" }, h("div", { class: "panel-head" }, h("h2", {}, "Recent news affecting GB power"),
-        h("span", { class: "muted" }, "Labelled by Claude; relevance 2–3 of 3")), newsEl),
+        h("span", { class: "muted" }, "Labelled by the UKPP model (AI-assisted); relevance 2–3 of 3")), newsEl),
       assumptions());
 
     let lastSeries = null, lastMonthly = null;
@@ -335,19 +336,34 @@ App.register({
       say(nucTxt, seasTxt, riskTxt);
     }
 
+    // Beyond 90 days the daily values are a monthly level x a weekday factor; the chart and the headline figures use a
+    // centred 7-day average there so the weekly cycle (weekends are cheaper) doesn't hide the trend. The daily
+    // figures are unchanged in the CSV download and tables.
+    const SMOOTH_AFTER = 90;
+    const smooth = (rows, asOf) => {
+      const t0 = Date.parse(asOf + "T00:00:00Z"), n = rows.length;
+      return rows.map((r, i) => {
+        if ((Date.parse(r[0] + "T00:00:00Z") - t0) / 864e5 <= SMOOTH_AFTER || n < 7) return r;
+        let lo = Math.max(0, i - 3); const hi = Math.min(n, lo + 7); lo = hi - 7;   // always a full week, also at the end
+        const w = rows.slice(lo, hi);
+        return [r[0], ...r.slice(1).map((_, j) => w.reduce((a, x) => a + x[j + 1], 0) / 7)];
+      });
+    };
+
     function drawHeadline(s) {
       headline.innerHTML = "";
-      const f = s.forecast;
+      const f = smooth(s.forecast, s.as_of);
+      const wk = (r) => (Date.parse(r[0] + "T00:00:00Z") - Date.parse(s.as_of + "T00:00:00Z")) / 864e5 > SMOOTH_AFTER ? " (7-day average)" : "";
       const pick = (days) => { const target = new Date(Date.parse(s.as_of + "T00:00:00Z") + days * 864e5).toISOString().slice(0, 10);
         return f.find((r) => r[0] >= target); };
       const last = s.history.length ? s.history[s.history.length - 1] : null;
       headline.append(card("Last price", last ? fmt.num(last[1], 0) : "–", last ? fmt.date(last[0]) : ""));
       for (const [label, days] of [["In 1 month", 30], ["In 1 year", 365]]) {
         const r = pick(days);
-        headline.append(card(label, r ? fmt.num(r[2], 0) : "–", r ? `10–90%: ${fmt.num(r[1], 0)}–${fmt.num(r[3], 0)}` : "beyond the chosen date"));
+        headline.append(card(label, r ? fmt.num(r[2], 0) : "–", r ? `10–90%: ${fmt.num(r[1], 0)}–${fmt.num(r[3], 0)}${wk(r)}` : "beyond the chosen date"));
       }
       const end = f[f.length - 1];
-      headline.append(card(`On ${fmt.date(s.to)}`, end ? fmt.num(end[2], 0) : "–", end ? `10–90%: ${fmt.num(end[1], 0)}–${fmt.num(end[3], 0)}` : ""));
+      headline.append(card(`On ${fmt.date(s.to)}`, end ? fmt.num(end[2], 0) : "–", end ? `10–90%: ${fmt.num(end[1], 0)}–${fmt.num(end[3], 0)}${wk(end)}` : ""));
     }
 
     function drawChart(s) {
@@ -360,19 +376,7 @@ App.register({
           const o = out.get(k) || { n: 0, v: r.slice(1).map(() => 0) }; o.n++; r.slice(1).forEach((x, i) => (o.v[i] += x)); out.set(k, o); }
         return [...out.entries()].map(([k, o]) => [k, ...o.v.map((x) => x / o.n)]);
       };
-      // Beyond 90 days the daily values are a monthly level x a weekday factor; chart a centred 7-day average there so
-      // the weekly cycle doesn't hide the trend (the daily figures are unchanged in the CSV download and tables).
-      const SMOOTH_AFTER = 90;
-      const smooth = (rows) => {
-        const t0 = Date.parse(s.as_of + "T00:00:00Z"), n = rows.length;
-        return rows.map((r, i) => {
-          if ((Date.parse(r[0] + "T00:00:00Z") - t0) / 864e5 <= SMOOTH_AFTER || n < 7) return r;
-          let lo = Math.max(0, i - 3); const hi = Math.min(n, lo + 7); lo = hi - 7;   // always a full week, also at the end
-          const w = rows.slice(lo, hi);
-          return [r[0], ...r.slice(1).map((_, j) => w.reduce((a, x) => a + x[j + 1], 0) / 7)];
-        });
-      };
-      const hist = agg(s.history), fc = agg(smooth(s.forecast));
+      const hist = agg(s.history), fc = agg(smooth(s.forecast, s.as_of));
       const col = SCOL[st.scenario];
       const ds = [
         { label: "Actual", data: hist.map((r) => ({ x: r[0], y: r[1] })), borderColor: App.cssVar("--ink") || "#333", borderWidth: 1.2, pointRadius: 0 },
@@ -386,6 +390,12 @@ App.register({
         for (const [sc, pts] of Object.entries(by)) if (sc !== st.scenario)
           ds.push({ label: SCEN[sc].split(" (")[0] + " (monthly median)", data: pts, borderColor: SCOL[sc], borderDash: [5, 4], borderWidth: 1.5, pointRadius: 0 });
       }
+      // the Synthesis is drawn only when it holds at least one forecast besides UKPP's own
+      const noOutside = st.others && overlay && overlay.outside === 0;
+      synNote.hidden = !noOutside;
+      synNote.textContent = noOutside ? `Synthesis not shown: no outside forecast is within ${(overlay.meta || {}).max_age_months || 12} months old, `
+        + "so it would just repeat UKPP's own forecast. Older editions are drawn for reference. Save newer Aurora, Cornwall Insight or "
+        + "Bloomberg files in your Third Party folder and click Update all data." : "";
       if (st.others && overlay && overlay.rows.length) {
         // annual values drawn as monthly steps inside the chart's range
         const end = s.to, start = s.history.length ? s.history[0][0] : s.as_of;

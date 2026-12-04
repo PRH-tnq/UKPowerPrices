@@ -27,7 +27,8 @@ $filters = static function () use ($milestones): array {
     }
     foreach (['sector' => 'pr.sector', 'technology' => 'pr.technology', 'status' => 'pr.status',
               'country' => 'pr.country_iso3', 'region' => 'pr.region_code', 'subregion' => 'pr.subregion_code',
-              'onshore_offshore' => 'pr.onshore_offshore', 'revenue_model' => 'pr.revenue_model'] as $k => $col) {
+              'onshore_offshore' => 'pr.onshore_offshore', 'revenue_model' => 'pr.revenue_model',
+              'nation' => 'pr.uk_nation'] as $k => $col) {
         $v = Http::str($k, null, 400);
         if ($v === null) continue;
         $vals = array_values(array_filter(array_map('trim', explode(',', $v))));
@@ -162,7 +163,14 @@ return [
         },
 
         'facets' => static function (): array {
-            return Cache::remember('projects.facets', static fn(): array => [
+            // UK nation (ENG, SCT, WLS, NIR; migration 010): empty until the column exists
+            $nation = static function (): array {
+                try {
+                    return Db::all('SELECT uk_nation v, COUNT(*) n FROM project WHERE uk_nation IS NOT NULL GROUP BY uk_nation ORDER BY n DESC');
+                } catch (\Throwable $e) { return []; }
+            };
+            return Cache::remember('projects.facets.v2', static fn(): array => [
+                'nation' => $nation(),
                 'sector' => Db::all('SELECT sector v, COUNT(*) n FROM project GROUP BY sector ORDER BY n DESC'),
                 'technology' => Db::all('SELECT technology v, COUNT(*) n FROM project GROUP BY technology ORDER BY n DESC'),
                 'status' => Db::all('SELECT status v, COUNT(*) n FROM project GROUP BY status ORDER BY n DESC'),

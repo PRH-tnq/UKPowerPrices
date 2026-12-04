@@ -151,10 +151,14 @@ def run(cfg, lake, end: date | None = None, demand_growth: float | None = None) 
                       and bt_h.loc[[12, 24], "mae_hourly"].mean() <= bt_h.loc[[12, 24], "mae_monthly"].mean())
             long_model = "hourly" if (choice == "hourly" or better) else "monthly"
             # batteries installed in each weather year (their effect is already in that year's prices)
-            bd = lake.read_daily(codes=["CAP.OPER.STORAGE_BATT.GBR"])
+            bd = lake.read_daily(codes=["CAP.OPER.STORAGE_BATT.GB"])
+            if bd.empty:                                    # before `ukpp rollup` has built the GB series
+                bd = lake.read_daily(codes=["CAP.OPER.STORAGE_BATT.GBR"])
             bs = pd.Series(bd["value"].values, index=pd.to_datetime(bd["obs_date"])).sort_index() if len(bd) else pd.Series(dtype=float)
             bat_then = {y: float(bs[bs.index <= pd.Timestamp(y, 12, 31)].iloc[-1]) / 1000 if (bs.index <= pd.Timestamp(y, 12, 31)).any() else 0.0
                         for y in {k[0] for k in prof}}
+            # DESNZ's own count where it exists (DUKES 5.16; REPD lags), on the same basis as the calibrated path
+            bat_then.update({y: v / 1000 for y, v in PB.official_battery_by_year(lake).items() if y in bat_then})
             hourly_note = {"used": long_model == "hourly", "choice": choice, "r2_halfhour": round(hm["r2_halfhour"], 3),
                            "r2_month": round(hm["r2_month"], 3), "n_halfhours": hm["n"], "sample": hm["sample"],
                            "carbon": hm["carbon"], "curve": H.curve(hm).to_dict("records"),

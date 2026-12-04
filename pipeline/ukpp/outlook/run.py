@@ -265,7 +265,7 @@ def run(cfg, lake, force: bool = False) -> dict:
             "status": stat, "pestel": pestel_info, "messages": msgs}
     from .. import reminders
     try:
-        meta["reminders"] = reminders.collect(cfg, lake)
+        meta["reminders"] = reminders.collect(cfg, lake, synthesis_included=include)
         for r in meta["reminders"]:
             log.info("reminder: %s - %s", r["title"], r["message"])
     except Exception as e:                       # reminders must never stop the outlook

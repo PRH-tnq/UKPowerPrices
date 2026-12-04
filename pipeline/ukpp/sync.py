@@ -47,10 +47,17 @@ class DirectSink:
         if ran:
             log.info("remote migrations applied: %s", ran)
 
+    def _alive(self):
+        # the merge of ~250,000 projects runs for minutes between queries; the server closes connections idle that
+        # long ("Lost connection to MySQL server"), so check and reconnect before each write
+        self.conn.ping(reconnect=True)
+
     def upsert(self, table, cols, rows, keys):
+        self._alive()
         return db.upsert(self.conn, table, [dict(zip(cols, r)) for r in rows], cols, keys)
 
     def delete_in(self, table, col, values):
+        self._alive()
         return db.delete_in(self.conn, table, col, values)
 
     def close(self):
@@ -136,6 +143,10 @@ def run(cfg, lake, full: bool = False, analysis_dir=None) -> dict:
                                                    "attribution", "access_kind", "notes"]), ["id"])
         regions = pd.DataFrame(region_rows())
         projects, milestones, attributes = lake.read_projects()
+        # corrections on top of the sources (projects/corrections.py): UK nation, net nuclear capacity
+        from .projects import corrections
+        if not projects.empty:
+            projects, attributes = corrections.prepare(projects, attributes)
         if not projects.empty:
             subs = projects.dropna(subset=["subregion_code"]).drop_duplicates("subregion_code")
             if len(subs):
@@ -197,6 +208,9 @@ def run(cfg, lake, full: bool = False, analysis_dir=None) -> dict:
         # projects: replace each touched source wholesale
         src_touched = list(projects["_src"].unique()) if (full and not projects.empty) else \
             (st.get("touched_projects") or [])
+        if not projects.empty and st.get("project_corrections") != corrections.VERSION:
+            # corrections changed since the last sync: resend every source with UK records
+            src_touched = sorted(set(src_touched) | set(projects.loc[projects["country_iso3"] == "GBR", "_src"]))
         dedup_new = None
         old_path = lake.root / "projects" / "dedup_synced.parquet"
         if (src_touched or not old_path.exists()) and not projects.empty:
@@ -216,7 +230,8 @@ def run(cfg, lake, full: bool = False, analysis_dir=None) -> dict:
             a = attributes[attributes["project_id"].astype("int64").isin(pids)] if not attributes.empty else attributes
             for c in ("latitude", "longitude"):
                 p[c] = pd.to_numeric(p[c], errors="coerce")
-            stats["project"] = sink.upsert("project", PROJECT_COLS, _rows(p, PROJECT_COLS), ["id"])
+            pcols = PROJECT_COLS + ["uk_nation"]
+            stats["project"] = sink.upsert("project", pcols, _rows(p, pcols), ["id"])
             mcols = ["project_id", "milestone", "source_id", "event_date", "date_precision", "is_estimate", "note"]
             if not m.empty:
                 m = m.assign(event_date=pd.to_datetime(m["event_date"]).dt.date)
@@ -255,6 +270,9 @@ def run(cfg, lake, full: bool = False, analysis_dir=None) -> dict:
     if dedup_new is not None:                       # the merges the database now reflects
         dedup_new.to_parquet(lake.root / "projects" / "dedup_synced.parquet", index=False)
     st = lake.state()
+    if dedup_new is not None:
+        from .projects import corrections
+        st["project_corrections"] = corrections.VERSION
     st["touched"] = {}
     st["touched_projects"] = []
     st["pending_analysis"] = []

@@ -101,3 +101,5 @@ CREATE TABLE IF NOT EXISTS snapshot_part (
   PRIMARY KEY (snapshot_id, part),
   CONSTRAINT fk_sp_snap FOREIGN KEY (snapshot_id) REFERENCES snapshot(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT IGNORE INTO schema_migrations (version) VALUES ('008_pestel_snapshots');

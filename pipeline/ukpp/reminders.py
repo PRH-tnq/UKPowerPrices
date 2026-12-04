@@ -3,8 +3,10 @@
 Each Update (in `ukpp outlook`) works out the list and stores it with the outlook metadata, so the portal shows it:
 
     worldbank_cmo     a new World Bank Commodity Markets Outlook is due (from 28 April and 28 October) and not loaded
+    dukes_5_11        a new DUKES power station list is due (from 1 August) and not loaded
     consultants       an Aurora / Cornwall Insight edition is older than outlook.max_age_months and no longer used
     forwards          the newest forward curve is older than forecast.forward_max_age_days, so it does not anchor gas
+    synthesis_outside the Synthesis has no current outside forecast (all older than outlook.max_age_months)
     api_keys          a free key that would add an input is missing (ENTSO-E, GIE)
 
 A reminder clears itself when the condition is met; nothing has to be ticked off.
@@ -16,12 +18,16 @@ from datetime import date
 import pandas as pd
 
 
-def collect(cfg, lake, today: date | None = None) -> list[dict]:
+def collect(cfg, lake, today: date | None = None, synthesis_included: list | None = None) -> list[dict]:
     from .fetchers import worldbank_cmo
     from .outlook.third_party import Store
     today = today or date.today()
     out = []
     r = worldbank_cmo.reminder(lake, today)
+    if r:
+        out.append({**r, "level": "action"})
+    from .projects import dukes
+    r = dukes.reminder(lake, today)
     if r:
         out.append({**r, "level": "action"})
     tp = Store(lake.root).read()
@@ -45,6 +51,12 @@ def collect(cfg, lake, today: date | None = None) -> list[dict]:
                         "message": f"The newest forward curve is from {fwd.max():%d %B %Y}, older than {days} days, so the "
                                    "gas path uses the forecasters' views instead. A fresh Bloomberg export in the Third "
                                    "Party folder would anchor it to the market."})
+    if synthesis_included is not None and not [c for c in synthesis_included if not str(c).startswith("UKPP")]:
+        mx = cfg.get("outlook", "max_age_months", default=12)
+        out.append({"key": "synthesis_outside", "level": "action", "title": "No outside forecasts in the Synthesis",
+                    "message": f"Every third-party forecast and your PESTEL workbook is more than {mx} months old, so the "
+                               "Synthesis would be UKPP alone and is not drawn. Save newer Aurora, Cornwall Insight or "
+                               "Bloomberg files in your Third Party folder (or an updated PESTEL workbook) and click Update all data."})
     keys = {"entsoe": "European day-ahead power prices (ENTSO-E token)", "gie": "EU gas storage (GIE AGSI+ key)"}
     for k, what in keys.items():
         if not cfg.get("api_keys", k, default=""):

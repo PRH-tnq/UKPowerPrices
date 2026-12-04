@@ -164,6 +164,10 @@ def cmo():
         rs = reminders.collect(Cfg(), lake, date(2027, 5, 2))
         assert any(r["key"] == "worldbank_cmo" and r["level"] == "action" for r in rs)
         assert any(r["key"] == "api_keys:entsoe" for r in rs)
+        rs = reminders.collect(Cfg(), lake, date(2027, 5, 2), synthesis_included=["UKPP"])
+        assert any(r["key"] == "synthesis_outside" for r in rs)         # nothing besides UKPP in the synthesis
+        rs = reminders.collect(Cfg(), lake, date(2027, 5, 2), synthesis_included=["UKPP", "CI_202610"])
+        assert not any(r["key"] == "synthesis_outside" for r in rs)
         # an Excel sheet with the same table
         xl = pd.DataFrame([["Commodity", "Unit", 2025, 2026, "2027f", "2028f", "2027f", "2028f"],
                            ["Natural gas, Europe", "$/mmbtu", 12, 15, 12.5, 11.0, -16.7, -12.0]])

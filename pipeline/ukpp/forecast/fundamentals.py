@@ -42,7 +42,7 @@ def monthly_inputs(lake, real_year: int | None = None) -> pd.DataFrame:
     the result 'today's money' would understate every older month and pull the long-run gas level down."""
     codes = ["UK.POWER.MID.BASE", "UK.GAS.SAP.GBPMWH", "UK.GEN.WIND", "UK.GEN.NUCLEAR", "UK.GEN.TOTAL",
              "UK.NESO.EMBEDDED.WIND", "UK.NESO.EMBEDDED.SOLAR", "CAP.OPER.WIND_ALL.GBR", "CAP.OPER.SOLAR.GBR",
-             "CAP.OPER.NUCLEAR.GBR", "UK.DESNZ.SOLAR.CAP", "UK.CARBON.UKA", "EU.CARBON.EUA", "FX.GBPEUR",
+             "CAP.OPER.NUCLEAR.GBR", "CAP.OPER.WIND_ALL.GB", "CAP.OPER.SOLAR.GB", "CAP.OPER.NUCLEAR.GB", "UK.DESNZ.SOLAR.CAP", "UK.CARBON.UKA", "EU.CARBON.EUA", "FX.GBPEUR",
              "FX.GBPUSD", "GAS.EUROPE.IMF"]
     d = lake.read_daily(codes=codes)
     w = d.pivot_table(index="obs_date", columns="series_code", values="value")
@@ -72,13 +72,16 @@ def monthly_inputs(lake, real_year: int | None = None) -> pd.DataFrame:
     out["total_gen"] = m.get("UK.GEN.TOTAL") + emb_w.fillna(0) + emb_s.fillna(0)
     out["embedded_included"] = has_emb
     out["lowcarbon"] = (out["wind_gen"] + out["solar_gen"] + out["nuclear_gen"]) / out["total_gen"]
-    out["wind_cap"] = m.get("CAP.OPER.WIND_ALL.GBR")
-    out["solar_cap"] = m.get("CAP.OPER.SOLAR.GBR")
+    # capacities in Great Britain (*.GB: the UK without Northern Ireland, matching GB generation); the UK series
+    # (*.GBR) only until the GB ones are built (`ukpp rollup`)
+    cap = lambda t: m[f"CAP.OPER.{t}.GB"] if f"CAP.OPER.{t}.GB" in m else m.get(f"CAP.OPER.{t}.GBR")
+    out["wind_cap"] = cap("WIND_ALL")
+    out["solar_cap"] = cap("SOLAR")
     if "UK.DESNZ.SOLAR.CAP" in m and m["UK.DESNZ.SOLAR.CAP"].notna().sum() >= 24:
         # all solar incl. rooftops (DESNZ): output per MW is then measured against the whole fleet, matching the
         # capacity path (REPD pipeline + small solar, pipeline_build.small_solar_path)
         out["solar_cap"] = m["UK.DESNZ.SOLAR.CAP"].where(m["UK.DESNZ.SOLAR.CAP"].notna(), out["solar_cap"])
-    out["nuclear_cap"] = m.get("CAP.OPER.NUCLEAR.GBR")
+    out["nuclear_cap"] = cap("NUCLEAR")
     return out
 
 

@@ -322,6 +322,18 @@ tr.detail td { background: var(--surface-2); }
 .rtable td { border-bottom: 1px solid var(--r-line); padding: 4px 6px; vertical-align: top; }
 .rtable .num { text-align: right; white-space: nowrap; }
 .rtable td.num .small, .rtable td .small { white-space: normal; }
+/* PESTEL factors table: fixed widths, the assessment gets most of the room; text columns left-aligned and wrapping */
+.rtable-pestel { table-layout: fixed; }
+.rtable-pestel th:nth-child(1), .rtable-pestel td:nth-child(1) { width: 11%; }
+.rtable-pestel th:nth-child(2), .rtable-pestel td:nth-child(2) { width: 21%; }
+.rtable-pestel th:nth-child(3), .rtable-pestel td:nth-child(3) { width: 7%; }
+.rtable-pestel th:nth-child(4), .rtable-pestel td:nth-child(4) { width: 6%; }
+.rtable-pestel th:nth-child(5), .rtable-pestel td:nth-child(5) { width: 12%; }
+.rtable-pestel th:nth-child(6), .rtable-pestel td:nth-child(6) { width: 43%; }
+.rtable-pestel th:nth-child(2), .rtable-pestel td:nth-child(2),
+.rtable-pestel th:nth-child(6), .rtable-pestel td:nth-child(6) { text-align: left; white-space: normal; }
+.rtable-pestel td:nth-child(5) { white-space: normal; }
+.rtable-audit th:nth-child(5), .rtable-audit td:nth-child(5) { text-align: left; white-space: normal; width: 40%; }
 .rtab { margin: 14px 0; break-inside: avoid; }
 .rcap { font-size: 12px; margin-bottom: 4px; }
 .rnote { font-size: 11px; margin: 4px 0 0; }

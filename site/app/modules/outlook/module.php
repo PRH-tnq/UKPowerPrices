@@ -56,8 +56,11 @@ return [
                              WHERE m.latest = 1 AND m.kind IN ("pestel", "consultant", "market", "own_overlay")
                                AND v.granularity = "A" AND v.scenario IN ("central", "forward") ORDER BY v.model_code, y');
             $syn = Db::all('SELECT year y, synthesis v FROM outlook_synthesis ORDER BY year');
-            return ['meta' => ['ref_year' => $m['ref_year'] ?? null, 'status' => $m['status'] ?? ''],
-                    'models' => $models, 'rows' => $rows, 'synthesis' => $syn];
+            // the synthesis counts only when it holds at least one forecast besides UKPP's own
+            $outside = (int) Db::val('SELECT COUNT(*) FROM outlook_model WHERE in_synthesis = 1 AND latest = 1 AND code NOT LIKE "UKPP%"');
+            return ['meta' => ['ref_year' => $m['ref_year'] ?? null, 'status' => $m['status'] ?? '',
+                               'max_age_months' => $m['max_age_months'] ?? 12],
+                    'models' => $models, 'rows' => $rows, 'synthesis' => $outside > 0 ? $syn : [], 'outside' => $outside];
         },
     ],
 ];

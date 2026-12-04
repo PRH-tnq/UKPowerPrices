@@ -174,7 +174,7 @@ def main():
                                     "magnitude": 3, "confidence": 3, "relevance": 3, "horizon": "months", "reasoning": "",
                                     "labelled_at": pd.Timestamp.utcnow().tz_localize(None)}))
         out4 = E.run(cfg, lake, force=True)
-        assert any("Claude" in x for x in out4["meta"]["messages"]), out4["meta"]["messages"]
+        assert any("UKPP model" in x for x in out4["meta"]["messages"]), out4["meta"]["messages"]
         assert abs(out4["totals"]["adj"].sum() - out["totals"]["adj"].sum()) < 1e-9, "refused key: previous scores kept"
         print(out["meta"]["summary"])
     print("[ok] PESTEL engine: mapping, new factors, loud categories get more factors, scoring, aggregation, rescoring")

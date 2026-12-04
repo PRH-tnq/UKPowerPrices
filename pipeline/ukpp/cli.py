@@ -178,6 +178,9 @@ def cmd_import_files(args):
     from .fetchers import worldbank_cmo
     with runlog.job("import_worldbank_cmo", registry.SOURCE_ID["WB_PINK"]) as j:
         j["rows"] += worldbank_cmo.import_inbox(lake, cfg)
+    from .projects import dukes
+    with runlog.job("import_dukes_5_11", registry.SOURCE_ID["DUKES"]) as j:
+        j["rows"] += dukes.import_inbox(lake, cfg)
     lake.save_series_defs()
 
 

@@ -341,7 +341,7 @@ def run(cfg, lake, force: bool = False) -> dict:
     # 2. mapping (adds new factors the news names)
     mres = MP.run(cfg, lake, items, window_days=window)
     if mres.get("error"):
-        msgs.append(f"Claude mapping failed ({mres['error']}); news mapped by category rules instead")
+        msgs.append(f"UKPP model news mapping failed ({mres['error']}); news mapped by category rules instead")
     m = MP.MapStore(lake.root).read()
     newm = m[m["item_key"].isna() & m["new_name"].notna() & m["new_category"].notna()]
     if len(newm):
@@ -421,13 +421,13 @@ def run(cfg, lake, force: bool = False) -> dict:
                     if res:
                         break
                 except anthropic.AuthenticationError as e:
-                    msgs.append(f"Claude refused the API key ({str(e)[:80]}); {c} kept its previous scores")
+                    msgs.append(f"The UKPP model's API key was refused ({str(e)[:80]}); {c} kept its previous scores")
                     break
                 except Exception as e:
                     log.warning("pestel score %s: %s", c, str(e)[:160])
                     time.sleep(4 * (attempt + 1))
             if not res:
-                msgs.append(f"{c}: Claude scoring failed, previous scores kept (rules for factors never scored)")
+                msgs.append(f"{c}: UKPP model scoring failed, previous scores kept (rules for factors never scored)")
         for r in part.itertuples():
             s = res.get(r.key)
             if s is None and r.key not in missing:

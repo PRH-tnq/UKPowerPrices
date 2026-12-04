@@ -1,5 +1,50 @@
 # Build log
 
+## Hydro and pumped storage reworked; report wording fixed (4 Dec 2026)
+
+* Hydro was counted twice where REPD and GEM named a station differently or placed it apart (Glendoe, Tummel,
+  Lochaber, Kinlochleven: about 200 MW), and planned pumped storage was counted twice in the pipeline (Earba,
+  Fearna, Balliemeanoch, Glenmuckloch, Red John / Loch na Cathrach, Glen Earrach / Balmacaan: about 9 GW).
+  Now: DUKES 5.11's hydro and pumped storage stations are read too (reader version 2), rule F covers them, "hydro",
+  "pumped" and "hydroelectric" are generic words in name matching, same-name stations on one spot merge despite
+  re-rating (rule D, 40%), large projects of identical size within 2 km merge (rule A), and pumped storage may be
+  up to 30 km apart. GB hydro 1,675 MW (DUKES 5.12: 1,884; small schemes missing from REPD), pumped storage
+  2,900 MW (DUKES), planned pumped storage 10.9 GW (was about 20 GW).
+* Report: the 10-year low-carbon share was read from the first forecast year (Math.min over all years), giving
+  "rising from 64% to 56%"; it now uses the last year (80%, the model's ceiling, said so), with the direction word
+  computed. The same slip in the PESTEL year-5 sentence fixed.
+
+## DUKES tables 5.11, 5.12, 5.15 and 5.16: stations and an official check (4 Dec 2026)
+
+* `projects/dukes.py` reads the DUKES workbooks from `inbox/manual`: 5.11's gas, oil and coal stations (77,
+  including 8 closed or mothballed since 2015) become project records; 5.11.A, 5.12, 5.15 and 5.16 totals become
+  `UK.DUKES.*` series (139). British National Grid coordinates convert without pyproj when it is missing.
+* Merge rule F: GEM units on a DUKES site merge into the DUKES station (135 units into 55 stations on the real
+  data), shared out by capacity where a site has two stations (Keadby / Keadby 2, Kilroot oil / gas).
+* GB gas now 33,794 MW (DUKES stations 31,971 + industrial CHP and engines 1,823) against DUKES 5.12's 34,891 for
+  all generators; GB oil 905 against 1,089 (Scottish island diesel stations now included).
+* Forecast batteries calibrated to DESNZ's 7.5 GW (end of 2025), fading into the REPD pipeline over 18 months.
+* Report: a "check against official statistics" table, GB capacity by technology against DUKES 5.12 / 5.16.
+* Reminder each August for the new DUKES tables.
+
+## GB capacity checked against outside sources and corrected (4 Dec 2026)
+
+The report's capacity table was checked against DESNZ, IAEA/WNA, OEUK and Modo Energy. Fixes:
+
+* Duplicates the merge rules missed (about 5.8 GW): Drax (2.6 GW, conversion dated differently), pumped hydro
+  (2.7 GW, measured differently), Lynemouth (units vs plant), Moray West (array vs landfall), plus a reviewed
+  list of manual merges (`projects/manual_merges.csv`). New rules D, E and M in `projects/dedup.py`.
+* Northern Ireland separated (`project.uk_nation`, migration 010): GB totals and the forecast now exclude it.
+  New `CAP.*.GB` series; the forecast reads them (UK series until the next rollup).
+* Nuclear at net capacity (5,883 MW operating, IAEA/WNA) instead of GEM's gross ratings (6,534 MW).
+* Report table: one row per technology (batteries, pumped hydro, biomass and waste, hydro), operational / under
+  construction / consented / planned columns (retired and cancelled projects were previously counted as pipeline),
+  a small-scale solar row from DESNZ, and a note on what each source leaves out.
+* Projects page: UK nation filter.
+
+GB operating capacity after the fixes (MW): gas 34,439; offshore wind 16,990; onshore wind 14,402; solar 11,741
+listed + about 11,400 small-scale; bioenergy 7,650; nuclear 5,883; batteries 5,716; pumped hydro 2,828.
+
 ## Gas and carbon paths without paid forwards (4 Dec 2026)
 
 Free forward curves for GB gas and power do not exist. The forecast's gas anchor now falls back to the forecasters'
