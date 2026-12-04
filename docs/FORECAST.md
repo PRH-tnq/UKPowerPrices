@@ -8,15 +8,16 @@ band, five scenarios, the assumptions behind them and how accurate the method ha
 
 | Horizon | Model | Inputs |
 |---|---|---|
-| 1–45 days | Short-term: one ridge regression per horizon (1, 2, 3, 5, 7, 10, 14, 21, 30, 45, 60, 90 days) predicting the price change | Recent prices; gas (SAP); wind; demand; interconnector flows; nuclear output; European day-ahead prices; gas storage and flows; Brent; GBP/EUR; news features; the target day's weekday, season and holidays |
+| 1–45 days | Short-term: one ridge regression per horizon (1, 2, 3, 5, 7, 10, 14, 21, 30, 45, 60, 90 days) predicting the price change | Recent prices; gas (SAP); wind; demand; interconnector flows; nuclear output; European day-ahead prices; gas storage and flows; Brent; GBP/EUR; news features; the target day's weekday, season and holidays; **the weather forecast for the target day** (up to 7 days ahead) |
 | 45–90 days | Linear blend from the short-term to the long-term model | |
-| 90 days + | Long-term: monthly price = f(gas price, low-carbon share of generation, season), simulated 2,000 times | Gas follows its fitted mean-reverting process; wind, solar and nuclear capacity follow the project pipeline in your database; demand grows 1% a year |
+| 90 days + | Long-term: the **hourly residual-demand model** (or the monthly regression; see below), simulated 2,000 times | Gas follows the **forward curve**, then reverts to its recent real average; **carbon** (UK ETS + Carbon Price Support); wind, solar (incl. **rooftop**), nuclear and **battery** capacity from the project pipeline; demand from **NESO FES** |
 
 Every input is dated by when it was published (`analysis/timing.py`), so nothing a forecast uses was unknown
 on the day it was made.
 
 **Bands.** Short-term: the 10% and 90% points of the model's own out-of-sample errors over the last three years,
-scaled to the last 30 days' price volatility. Long-term: the spread of the 2,000 simulations, which combine gas
+scaled to the last 30 days' price volatility, then widened (or narrowed, down to 0.85x) so the band would have held
+80% of the last two years' outcomes (`short.calibrated_band`; scale at most 2x). Long-term: the spread of the 2,000 simulations, which combine gas
 price shocks, uncertainty in the fitted coefficients and the model's leftover error.
 
 **Scenarios.** One assumption changes at a time:
@@ -77,6 +78,10 @@ twelve months that end there.
 Cornwall Insight and market forwards, and averages them. Tick *Other forecasts* on this page to draw them as annual
 steps. Neither changes this forecast.
 
+**Reminders.** Each Update lists what only you can do - a new World Bank outlook due, consultant editions past
+12 months, forwards older than 45 days, missing free keys - in a box at the top of the Overview and Forecast pages
+(`ukpp/reminders.py`). Each disappears by itself once done.
+
 **Data health.** Each run lists short-term inputs that are missing or more than 7 days old at the forecast date
 (run summary and `params.data_health`). The model fills such an input with its average, so the forecast still
 runs, but without that input's information.
@@ -84,9 +89,61 @@ runs, but without that input's information.
 **Accuracy bands.** The out-of-sample coverage shown is measured with exactly the band the live forecast uses (the
 last three years of errors, only errors already known at each origin).
 
-**Not included.** Carbon prices (no free daily source), forward gas and power curves (licensed), policy
-changes not in the project database. The long-term model holds the low-carbon share at most 15 points above
+**Not included.** Policy and market-design changes not in the project database (PESTEL scores these). The long-term model holds the low-carbon share at most 15 points above
 the highest month seen, because beyond that it would be extrapolating.
+
+### Additions of December 2026 (audit recommendations)
+
+**Weather forecasts (short term).** `fetch` saves Open-Meteo's 16-day forecast each day and, once, the archive of
+forecasts as issued 1–7 days ahead (from January 2024). For horizons up to 7 days the model sees the forecast wind,
+temperature and sun for the target day. It is trained on the archived forecasts, errors included; before 2024 it
+uses the weather that happened plus noise of the archived forecasts' error size at that lead, so it never learns
+perfect foresight. The forecast service's analysis of the last few days also fills the week that the ERA5 archive
+lags (marked provisional, replaced as the archive catches up).
+
+**Gas path.** For as long as current forwards exist (no older than 45 days): NBP gas forwards if you supply them
+(a third-party CSV with provider "NBP gas forwards"), otherwise the gas price implied by the latest Bloomberg power
+forwards, i.e. the gas price at which the fitted model reproduces each forward month. Without current forwards: the
+forecasters' gas paths - Aurora's and Cornwall Insight's gas assumptions (read from their workbooks) and the World
+Bank's European gas forecast (save the Commodity Markets Outlook forecasts PDF in `data\inbox\manual` each
+April and October; the pages remind you) - age-weighted like the
+Synthesis page (half weight at 6 months, none after 12). Their Low / High cases replace the x0.7 / x1.5 gas
+scenarios when they set the path. Carbon follows their carbon paths in the same way (from today's price, over 12
+months), unless `carbon_price_path` is set. After that, gas reverts to the
+real average of the last 10 years at the speed estimated since 2005 (SAP, with the World Bank's European gas price
+before 2018). Scenario multipliers phase in over the forward months.
+
+**Carbon.** When UK ETS (and, before May 2021, EU ETS) prices are in the lake (`inbox/manual/uka*.csv`,
+`eua*.csv`), the fuel cost in both long-term models is gas + 0.184 t/MWh x (allowance + Carbon Price Support,
+GBP 18/t). The path is held at the latest real value unless `[forecast] carbon_price_path` sets one.
+
+**Demand.** NESO Future Energy Scenarios table ED1 (fetched automatically): demand at the horizon = today's x the
+FES ratio for that year (median of the pathways by default; `demand_pathway`). Flat 1% a year without the table.
+
+**Rooftop solar.** DESNZ's monthly solar deployment (all sizes) sets solar output per MW and the starting
+capacity; the gap to REPD (rooftops) grows at its trend of the last 24 months beside the REPD pipeline.
+
+**Hourly long-term model** (`forecast/hourly.py`). Each half-hour's price = a(R) + b(R) x fuel, where R is
+residual demand (demand less wind, solar and nuclear, GW) and a, b are piecewise-linear in R, fitted on every
+half-hour since 2019. Future months re-use the last three years' half-hourly patterns at future capacities and
+demand; new batteries move demand from each day's highest to its lowest half-hours. More wind and solar simply give
+more surplus half-hours, so no cap on the low-carbon share is needed. `long_model = "auto"` (default) uses it when
+its rolling backtest error at 12 and 24 months is no worse than the monthly regression's; both backtests are in the
+accuracy table. It needs the half-hourly history once: `python -m ukpp backfill-hh` (15–30 minutes).
+Beyond the residual demand seen often enough in the data (500+ half-hours near a knot) the curve is held flat, so
+deep surplus is priced like the deepest surplus seen, not extrapolated. Its bands are widened by the factor that
+would have held 80% of the backtest's outcomes (1.54 on the data of 4 Dec 2026).
+
+First result on real data (4 Dec 2026): half-hourly fit R² 0.78, monthly 0.95. Backtest error at 3/6/12/24 months
+£37/55/57/50 against the monthly model's £42/57/59/50 and no-change £38/61/66/75; so `auto` uses it. Its central
+path (before PESTEL) falls from £127/MWh in 2027 to £72 in 2030 and £49 in 2036, as the share of half-hours with
+surplus low-carbon power rises from 4% to 43%.
+
+**Track record (forecast ledger).** Every published forecast is scored against actual prices as they arrive, by
+horizon, with and without PESTEL and against no-change (`forecast/ledger.py`; Forecast page, *Track record*).
+
+**Data health.** Inputs more than 7 days older than usual for their source are listed in the run summary (NESO
+publishes three weeks in arrears, so it is dated accordingly in the analysis and is not flagged for that).
 
 ## News
 
@@ -122,6 +179,7 @@ python -m ukpp news --dry-run          # collect articles and show what labellin
 python -m ukpp news --label-all        # first run: label everything (about $8)
 python -m ukpp news --backfill         # add the NYT GB-power backfill (resumable)
 python -m ukpp news                    # daily: collect, label the last 45 days' new articles, rebuild features
+python -m ukpp backfill-hh            # once: half-hourly history for the hourly long-term model
 python -m ukpp forecast --to 2030-12-31
 python -m ukpp sync
 ```
@@ -133,4 +191,9 @@ stay in `data/reports/forecast`.
 
 - `tests/test_forecast.py`: a planted 2-day lead is found (skill 25–65%); on a random walk no skill is claimed and bands hold ~80%.
 - `tests/test_news.py`: storage without duplicates, labelling through a fake Claude client (25 per request), features.
+- `tests/test_weather_fc.py`: weather forecasts add skill when prices depend on the target day's wind; no look-ahead.
+- `tests/test_anchors.py`: implied gas inverts the model; forward-then-revert path; carbon cost; gas history splice.
+- `tests/test_hourly.py`: the supply curve is recovered; more wind lowers the price without a cap; batteries shave peaks.
+- `tests/test_ledger.py`: forecast ledger errors, bias, coverage and real-terms conversion.
+- `tests/test_feeds.py`: DESNZ solar, NESO FES and Guardian readers.
 - `tests/run_e2e.py`: the full pipeline including `news --dry-run` and `forecast` on the synthetic world.

@@ -12,6 +12,10 @@ Update all data). Each file is recognised by its contents, not its name:
                 market close shown; money of the day (nominal)
     Any other   a CSV in the template layout (see TEMPLATE_COLUMNS / docs/OUTLOOK.md)
 
+Aurora's and Cornwall Insight's gas and carbon price assumptions are imported too, as providers "<name> gas"
+(GBP/MWh thermal) and "<name> carbon" (GBP/tCO2 incl. Carbon Price Support), in the edition's money. They feed the
+forecast's gas and carbon paths (forecast/anchors.py), not the Synthesis page.
+
 Every edition is kept (keyed by provider + vintage), so a new Aurora update sits beside the old one; the
 synthesis uses the latest edition of each provider. Re-importing the same edition replaces it.
 
@@ -30,6 +34,7 @@ import pandas as pd
 
 from ..runlog import log
 
+PARSER_VERSION = 2          # 2: consultants' gas and carbon assumptions are imported too
 COLUMNS = ["provider", "vintage", "scenario", "period_start", "granularity", "value", "basis", "source_file",
            "file_hash"]
 TEMPLATE_COLUMNS = ["provider", "vintage", "basis", "scenario", "period", "value"]
@@ -97,7 +102,7 @@ def parse_aurora(wb, path, digest) -> pd.DataFrame:
     vintage = _month_year(meta.get("title", "")) or _month_year(Path(path).name)
     m = re.search(r"real\s*(\d{4})", meta.get("currency", ""), re.I)
     basis = f"real:{m.group(1)}" if m else "nominal"
-    rows = []
+    rows, gas_rows, carbon_rows = [], [], []
     # annual, one sheet per scenario: the 'Wholesale price / Baseload / GBP/MWh' row under a Variable/Region/Units/years header
     for sc in ("Central", "Low", "High"):
         if sc not in wb.sheetnames:
@@ -110,6 +115,10 @@ def parse_aurora(wb, path, digest) -> pd.DataFrame:
                 continue
             if r[1] is not None:
                 group = str(r[1]).strip().lower()
+            if years and isinstance(r[2], str) and r[2].strip().lower() == "gas price":
+                gas_rows += [(sc.lower(), date(y, 1, 1), "A", r[i]) for i, y in years.items()]     # GBP/MWh
+            if years and isinstance(r[2], str) and r[2].strip().lower() == "carbon price":
+                carbon_rows += [(sc.lower(), date(y, 1, 1), "A", r[i]) for i, y in years.items()]  # incl. CPS
             if years and group == "wholesale price" and isinstance(r[2], str) and r[2].strip().lower() == "baseload":
                 rows += [(sc.lower(), date(y, 1, 1), "A", r[i]) for i, y in years.items()]
                 break
@@ -129,7 +138,12 @@ def parse_aurora(wb, path, digest) -> pd.DataFrame:
                 var = str(lead).strip().lower()
             if var == "baseload" and isinstance(r[scol], str):
                 rows += [(r[scol].strip().lower(), d.date(), "M", r[i]) for i, d in hdr.items()]
-    return _frame("Aurora", vintage, basis, rows, path, digest)
+    out = [_frame("Aurora", vintage, basis, rows, path, digest)]
+    if gas_rows:          # the commodity assumptions behind it, for the forecast's gas and carbon paths (anchors.py)
+        out.append(_frame("Aurora gas", vintage, basis, gas_rows, path, digest))
+    if carbon_rows:
+        out.append(_frame("Aurora carbon", vintage, basis, carbon_rows, path, digest))
+    return pd.concat(out, ignore_index=True)
 
 
 # ------------------------------------------------------------------------------------- Cornwall Insight
@@ -175,7 +189,50 @@ def parse_ci(wb, path, digest) -> pd.DataFrame:
     rows = [(s, d, g, v) for s, d, _, v in rows]
     if vintage is None:
         vintage = date.fromtimestamp(Path(path).stat().st_mtime).replace(day=1)
-    return _frame("Cornwall Insight", vintage, basis, rows, path, digest)
+    out = [_frame("Cornwall Insight", vintage, basis, rows, path, digest)]
+    gas = _ci_block(wb, "gas price forecasts")
+    if gas:
+        out.append(_frame("Cornwall Insight gas", vintage, basis,
+                          [(sc, d, "A", v * P_THERM_TO_GBP_MWH) for sc, d, v in gas], path, digest))
+    ets, cps = _ci_block(wb, "carbon ets price forecast"), _ci_block(wb, "carbon price support forecast")
+    if ets:
+        c = {(sc, d): v for sc, d, v in cps}
+        out.append(_frame("Cornwall Insight carbon", vintage, basis,
+                          [(sc, d, "A", v + c.get((sc, d), 0.0)) for sc, d, v in ets], path, digest))
+    return pd.concat(out, ignore_index=True)
+
+
+P_THERM_TO_GBP_MWH = 1 / 100 / 0.0293071
+
+
+def _num(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _ci_block(wb, title: str) -> list[tuple[str, date, float]]:
+    """Annual High / Central / Low rows of a 'Market data' block whose heading starts with `title`: the year labels
+    are on the row above the scenario rows."""
+    out, in_block, years = [], False, None
+    for r in wb["Market data"].iter_rows(max_row=200, values_only=True):
+        r = list(r)
+        if not in_block:
+            if any(isinstance(v, str) and v.strip().lower().startswith(title) for v in r):
+                in_block = True
+            continue
+        ys = {i: int(v) for i, v in enumerate(r) if (isinstance(v, (int, float)) or (isinstance(v, str) and v.strip().isdigit()))
+              and 1990 < int(float(v)) < 2101}
+        if len(ys) >= 3 and years is None:
+            years = ys
+            continue
+        lab = next((v.strip() for v in r if isinstance(v, str) and v.strip() in ("High", "Central", "Low")), None)
+        if years and lab:
+            out += [(lab.lower(), date(y, 1, 1), _num(r[i])) for i, y in years.items() if i < len(r) and _num(r[i]) is not None]
+        elif years and out:
+            break
+    return out
 
 
 # --------------------------------------------------------------------------------------------- Bloomberg
@@ -289,7 +346,7 @@ def import_dir(folder: str | Path, store: Store, seen: dict, force: bool = False
         if not p.is_file() or p.suffix.lower() not in (".xlsx", ".xlsm", ".csv") or p.name.startswith("~$"):
             continue
         try:
-            h = _sha1(p)
+            h = f"{_sha1(p)}:{PARSER_VERSION}"          # a new parser version re-reads every file once
             if not force and seen.get(str(p)) == h:
                 continue
             df = parse_file(p)

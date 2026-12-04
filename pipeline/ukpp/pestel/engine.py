@@ -18,6 +18,8 @@ Each run (`ukpp pestel`, part of Update all data, before the forecast):
    nuclear pipeline and 1% demand growth). Claude rescores a category when it has new news (3+ strong
    articles since its last scoring), a newly selected factor, or scores older than `rescore_days`; otherwise the
    last scores are kept. Risk factors have most likely 0: they widen the range, not the centre.
+   Stability (_stabilise): the score used is the average of the last 3 scorings, and without new strong evidence
+   a factor's most likely value moves at most GBP 3/MWh per rescoring.
    Without an API key: covered factors 0, other workbook factors at half their 2025 workbook view, new factors 0.
 7. Aggregate:
        credibility c = 0.5 + 0.5 x weight / largest weight in the category
@@ -124,12 +126,14 @@ analysis that adjusts a quantitative price forecast (UKPP). For each factor give
 average GB day-ahead baseload price, in real GBP/MWh of {ref_year} money, for each year listed, AS A CHANGE FROM
 UKPP'S OWN FORECAST - not the factor's total effect.
 
-UKPP's long-term model already includes: the GB gas price (SAP) mean-reverting from today's level towards its
-2018-2026 average in real terms, with gas setting the price in most hours; the wind, solar and nuclear build-out from the project
-pipeline (including Hinkley Point C and AGR closures); demand growing 1% a year; the seasonal pattern. It does NOT
-include: carbon prices or their changes, how long a supply shock lasts beyond normal mean reversion, the global LNG
-supply cycle, market-design or interconnector-access changes, specific demand step-changes (e.g. data centres),
-policy not in the project database. Score only what UKPP misses. If UKPP already covers a factor fully, score 0.
+UKPP's long-term model already includes: the GB gas price (SAP), following the market's forward curve where one is
+available and then returning towards its recent real average, with gas setting the price in most hours; the wind,
+solar and nuclear build-out from the project pipeline (including Hinkley Point C and AGR closures) plus rooftop solar;
+demand following NESO's Future Energy Scenarios; the seasonal pattern; {carbon_line}. It does NOT include: how long a
+supply shock lasts beyond normal mean reversion or what forwards price, the global LNG supply cycle, market-design or
+interconnector-access changes, specific demand step-changes beyond FES (e.g. data-centre clusters), policy not in the
+project database. Its exact assumptions are in the table below. Score only what UKPP misses. If UKPP already covers a
+factor fully, score 0.
 
 kind: "level" if the factor shifts the central price; "risk" if it mainly adds uncertainty (shocks, volatility,
 weather) - for risk factors set most likely to 0 and use lower/upper for the plausible range. Keep values realistic:
@@ -141,6 +145,20 @@ Reply with ONLY a JSON object:
 {{"items": [{{"key": "<factor key>", "kind": "level"|"risk", "confidence": 1|2|3,
   "scores": {{"<year>": [lower, likely, upper], ...every year listed...}},
   "rationale": "<at most 40 words>", "evidence": ["e1", "e7", ...]}}]}}"""
+
+
+def _carbon_line(cfg) -> str:
+    """What the latest forecast assumed about carbon, for the scoring prompt."""
+    try:
+        from ..outlook.run import _latest_forecast
+        _, meta = _latest_forecast(cfg)
+        c = json.loads(meta.get("params_json") or "{}").get("carbon") or {}
+        if c.get("included"):
+            return (f"the carbon cost of gas plants (UK ETS + Carbon Price Support, about GBP "
+                    f"{c.get('gbp_per_t') or c.get('gbp_per_t_now')}/tCO2, {c.get('path')})")
+    except Exception:
+        pass
+    return "NOT carbon prices or their changes (no carbon data in the model)"
 
 
 def _context(cfg, years) -> str:
@@ -160,7 +178,12 @@ def _context(cfg, years) -> str:
         lines += [f"{y} | {r.price:.0f} | {r.gas:.0f} | {r.lc:.0%} | {r.wind:.0f} | {r.solar:.0f} | {r.nuc:.1f}" for y, r in a.iterrows()]
         lr = (p.get("fundamentals") or {}).get("gas_long_run")
         if lr:
-            lines.append(f"Gas long-run level in the model: {lr:.0f} GBP/MWh(th).")
+            lines.append(f"Gas long-run level in the model: {lr:.0f} GBP/MWh(th), real.")
+        ga = p.get("gas_anchor") or {}
+        lines.append(f"Gas path anchored to: {ga.get('source', 'none')}.")
+        dm = p.get("demand") or {}
+        if dm.get("source"):
+            lines.append(f"Demand: {dm['source']}.")
         return "\n".join(lines)
     except Exception as e:                          # no forecast yet
         return f"(UKPP forecast not available: {type(e).__name__})"
@@ -240,6 +263,59 @@ def _fallback_scores(r, years) -> dict:
 
 
 # ---------------------------------------------------------------------------------------------------- run
+def _baseline(cfg) -> str | None:
+    """Which UKPP model the latest forecast used (its long-term model), to notice when the baseline changes."""
+    try:
+        from ..outlook.run import _latest_forecast
+        _, meta = _latest_forecast(cfg)
+        return json.loads(meta.get("params_json") or "{}").get("long_model", "monthly")
+    except Exception:
+        return None
+
+
+def _stabilise(nr: pd.DataFrame, prev: pd.DataFrame, pdir: Path, ev: pd.DataFrame, max_step: float,
+               n_smooth: int, rebase: bool = False) -> pd.DataFrame:
+    """Damp scoring noise. Claude's raw scores are kept in scores_history.parquet; the score used is the average of
+    the last `n_smooth` scorings of that factor and year. If the factor has no new strong evidence (strength 2+)
+    since it was last scored, its most-likely value may move at most `max_step` GBP/MWh from the previous one (the
+    range moves with it). Rule-based scores (no API key) are used as they are. `rebase` (UKPP's model changed):
+    scorings made against the old model are not averaged in and moves are not capped."""
+    hpath = pdir / "scores_history.parquet"
+    hist = pd.read_parquet(hpath) if hpath.exists() else pd.DataFrame(
+        columns=["key", "year", "lower", "likely", "upper", "scored_at", "model"])
+    claude = nr[nr["model"] != "rules"]
+    if claude.empty:
+        return nr
+    if rebase and len(hist):
+        hist = hist.assign(old_baseline=True)                 # kept for the record, never averaged again
+    hist = pd.concat([hist, claude[["key", "year", "lower", "likely", "upper", "scored_at", "model"]].assign(old_baseline=False)],
+                     ignore_index=True)
+    hist["scored_at"] = pd.to_datetime(hist["scored_at"])
+    hist["old_baseline"] = hist["old_baseline"].fillna(False).astype(bool)
+    hist.to_parquet(hpath, index=False)
+    h = hist[~hist["old_baseline"]].sort_values("scored_at").groupby(["key", "year"]).tail(n_smooth)
+    avg = h.groupby(["key", "year"])[["lower", "likely", "upper"]].mean()
+    pv = prev.set_index(["key", "year"]) if len(prev) else None
+    fresh = {}
+    if len(ev) and len(prev):
+        last = pd.to_datetime(prev.groupby("key")["scored_at"].max())
+        e = ev[ev["strength"] >= 2].copy()
+        e["mapped_at"] = pd.to_datetime(e["mapped_at"])
+        e = e[e["item_key"].isin(last.index)]
+        fresh = (e["mapped_at"] > e["item_key"].map(last)).groupby(e["item_key"]).sum().to_dict()
+    out = nr.copy()
+    for i, r in out.iterrows():
+        if r["model"] == "rules" or (r["key"], r["year"]) not in avg.index:
+            continue
+        lo, li, up = (float(avg.at[(r["key"], r["year"]), c]) for c in ("lower", "likely", "upper"))
+        if not rebase and pv is not None and (r["key"], r["year"]) in pv.index and not fresh.get(r["key"], 0):
+            old = float(pv.at[(r["key"], r["year"]), "likely"])
+            d = float(np.clip(li - old, -max_step, max_step)) - (li - old)
+            lo, li, up = lo + d, li + d, up + d
+        out.loc[i, ["lower", "likely", "upper"]] = [round(lo, 2), round(li, 2), round(up, 2)]
+    return out
+
+
 def run(cfg, lake, force: bool = False) -> dict:
     from ..news.label import api_key
     from ..outlook import pestel as WB
@@ -282,7 +358,18 @@ def run(cfg, lake, force: bool = False) -> dict:
     loud, ev = loudness(lake, items, half_life, window, as_of)
     tab = select(items, loud, int(_cfg(cfg, "total_items", 36)), int(_cfg(cfg, "min_items", 2)), int(_cfg(cfg, "max_items", 12)))
 
-    # 6. scores
+    # 6. scores. If UKPP's model itself has changed since the last scoring (e.g. the monthly model replaced by the
+    # hourly one), every score was judged against a baseline that no longer exists: rescore everything, without
+    # the smoothing over old scorings or the cap on moves.
+    base_now, base_path = _baseline(cfg), pdir / "baseline.json"
+    base_was = (json.loads(base_path.read_text(encoding="utf-8")).get("method") if base_path.exists()
+                else "monthly" if (pdir / "scores_latest.parquet").exists() else None)   # scores before tracking began
+    rebase = bool(base_now and base_was and base_now != base_was)
+    if rebase:
+        force = True
+        msgs.append(f"UKPP's model changed ({base_was} -> {base_now}): every category rescored against the new baseline")
+    elif base_now and not base_was:
+        base_path.write_text(json.dumps({"method": base_now}), encoding="utf-8")
     y0 = as_of.year + (1 if as_of.month >= 10 else 0)
     years = list(range(y0, y0 + 10))
     spath = pdir / "scores_latest.parquet"
@@ -325,7 +412,7 @@ def run(cfg, lake, force: bool = False) -> dict:
                 try:
                     use = model if attempt < 2 else cfg.get("news", "label_model", default="claude-haiku-4-5")
                     msg = client.messages.create(model=use, max_tokens=12000,
-                                                 system=SCORE_SYSTEM.format(ref_year=as_of.year),
+                                                 system=SCORE_SYSTEM.format(ref_year=as_of.year, carbon_line=_carbon_line(cfg)),
                                                  messages=[{"role": "user", "content": user}])
                     usage["in"] += msg.usage.input_tokens
                     usage["out"] += msg.usage.output_tokens
@@ -353,7 +440,10 @@ def run(cfg, lake, force: bool = False) -> dict:
                                  "model": model if res.get(r.key) else "rules"})
         scored_cats.append(c)
     if new_rows:
-        nr = pd.DataFrame(new_rows)
+        nr = _stabilise(pd.DataFrame(new_rows), prev, pdir, ev, float(_cfg(cfg, "max_step_without_news", 3.0)),
+                        int(_cfg(cfg, "smooth_scorings", 3)), rebase=rebase)
+        if rebase and (nr["model"] != "rules").any():
+            base_path.write_text(json.dumps({"method": base_now}), encoding="utf-8")   # done: Claude rescored
         prev = prev[~prev["key"].isin(set(nr["key"]))]
         prev = pd.concat([prev, nr], ignore_index=True)
         prev.to_parquet(spath, index=False)

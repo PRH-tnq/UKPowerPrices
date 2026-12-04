@@ -70,6 +70,7 @@ App.register({
     const storyEl = h("div", { class: "story" });
     const newsEl = h("div", {});
 
+    view.append(App.remindersBox());
     view.append(
       h("div", { class: "panel" },
         h("div", { class: "toolbar" },
@@ -111,12 +112,14 @@ App.register({
       const rows = (lastMonthly ? lastMonthly.rows : []).filter((r) => r.gas_p50 !== null && r.lowcarbon !== null)
         .map((r) => ({ m: r.month.slice(0, 7), mo: +r.month.slice(5, 7), p50: +r.p50, gas: +r.gas_p50, lc: +r.lowcarbon,
                        wind: 1000 * r.wind_gw, solar: 1000 * r.solar_gw, nuclear: 1000 * r.nuclear_gw,
-                       pestel: r.pestel_adj === null || r.pestel_adj === undefined ? 0 : +r.pestel_adj }));
+                       pestel: r.pestel_adj === null || r.pestel_adj === undefined ? 0 : +r.pestel_adj,
+                       surplus: r.surplus_share === null || r.surplus_share === undefined ? null : +r.surplus_share }));
       const i = rows.findIndex((r) => r.m === key);
       if (i < 0) return [];
       const nb = rows.slice(Math.max(0, i - 2), i).concat(rows.slice(i + 1, i + 3));
       if (nb.length < 2) return [];
       const r = rows[i], mean = (k) => nb.reduce((t, x) => t + x[k], 0) / nb.length;
+      if (run.long_model === "hourly") return explainHourly(key, r, nb, mean, i);
       const f = run.fundamentals || {}, p = f.params || {};
       const sinM = (x) => Math.sin(2 * Math.PI * x.mo / 12), cosM = (x) => Math.cos(2 * Math.PI * x.mo / 12);
       const parts = [];
@@ -172,16 +175,50 @@ App.register({
       return out;
     }
 
+    // the hourly model sets each month from residual demand half-hour by half-hour: describe the drivers it moved
+    function explainHourly(key, r, nb, mean) {
+      const monthTxt = new Date(key + "-01T00:00:00Z").toLocaleString("en-GB", { month: "long", timeZone: "UTC" });
+      const dev = r.p50 - mean("p50");
+      const out = ["", Math.abs(dev) < 3 ? `${monthTxt}: in line with the months around it`
+        : `${monthTxt}: £${fmt.num(Math.abs(dev), 0)} ${dev > 0 ? "above" : "below"} the months around it`];
+      const dg = r.gas - mean("gas");
+      if (Math.abs(dg) >= 1) out.push(`• Gas ${fmt.num(r.gas, 0)} vs ${fmt.num(mean("gas"), 0)} GBP/MWh(th) around it`);
+      if (r.surplus !== null && nb.every((x) => x.surplus !== null)) {
+        const ds = 100 * (r.surplus - mean("surplus"));
+        if (Math.abs(ds) >= 1) out.push(`• ${ds > 0 ? "More" : "Fewer"} half-hours with surplus wind, solar and nuclear: ${fmt.num(100 * r.surplus, 0)}% vs ${fmt.num(100 * mean("surplus"), 0)}%`);
+      }
+      const prev = rows_prev(r);
+      if (prev && Math.abs(r.nuclear - prev.nuclear) >= 300) out.push(`• Nuclear capacity ${fmt.num(prev.nuclear / 1000, 1)} → ${fmt.num(r.nuclear / 1000, 1)} GW`);
+      if (out.length === 2) out.push("• Seasonal demand and wind / solar output (the last three years' half-hourly patterns)");
+      if (Math.abs(r.pestel) >= 0.5) out.push(`PESTEL adds ${r.pestel > 0 ? "+" : "−"}£${fmt.num(Math.abs(r.pestel), 1)} to this month's level`);
+      return out;
+    }
+    function rows_prev(r) {
+      const all = (lastMonthly ? lastMonthly.rows : []);
+      const k = all.findIndex((x) => x.month.slice(0, 7) === r.m);
+      return k > 0 ? { nuclear: 1000 * all[k - 1].nuclear_gw } : null;
+    }
+
     function assumptions() {
       const f = run.fundamentals || {};
       const p = f.params || {};
       const cap = run.capacity || {};
       const rows = [];
       const term = (v, d, txt) => `${v < 0 ? "−" : "+"} ${fmt.num(Math.abs(v), d)}${txt}`;
-      if (f.r2 !== undefined) rows.push(["Long-term model", `Monthly price = ${fmt.num(p.const, 1)} ${term(p.gas, 2, " x gas")} ${term(p.lowcarbon, 1, " x low-carbon share")} ${term(p.gas_x_lc, 2, " x gas x share")} + season; R² ${fmt.num(f.r2, 2)} on ${f.n} months (${(f.sample || []).join(" to ")})`]);
-      if (f.gas_long_run !== undefined) rows.push(["Gas price process", `Starts at ${fmt.num(f.last_gas, 0)} GBP/MWh(th); moves back towards ${fmt.num(f.gas_long_run, 0)} with ${fmt.num(100 * (1 - (f.phi_g || 0)), 1)}% of the gap closed each month; monthly shocks of ±${fmt.num(100 * (f.sd_g || 0), 0)}%`]);
-      if (run.lowcarbon_ceiling) rows.push(["Low-carbon share", `Capped at ${fmt.num(100 * run.lowcarbon_ceiling, 0)}% of generation (the most seen plus 15 points) so the model does not extrapolate far beyond its data`]);
-      if (run.demand_growth !== undefined) rows.push(["Electricity demand", `Grows ${fmt.num(100 * run.demand_growth, 1)}% a year`]);
+      const hr = run.hourly || {};
+      const fuelWord = f.carbon ? "fuel (gas + carbon)" : "gas";
+      if (run.long_model === "hourly") rows.push(["Long-term model", `Hourly residual-demand model: each half-hour's price = a(R) + b(R) x ${fuelWord}, R = demand − wind − solar − nuclear; fitted on ${fmt.num(hr.n_halfhours || 0, 0)} half-hours (${(hr.sample || []).join(" to ")}), R² ${fmt.num(hr.r2_halfhour, 2)} half-hourly, ${fmt.num(hr.r2_month, 2)} monthly. Future half-hours re-use the last three years' demand and weather patterns at future capacities, with new batteries shifting demand within each day.`]);
+      else if (f.r2 !== undefined) rows.push(["Long-term model", `Monthly price = ${fmt.num(p.const, 1)} ${term(p.gas, 2, " x " + fuelWord)} ${term(p.lowcarbon, 1, " x low-carbon share")} ${term(p.gas_x_lc, 2, " x " + fuelWord + " x share")} + season; R² ${fmt.num(f.r2, 2)} on ${f.n} months (${(f.sample || []).join(" to ")})` + (hr.note ? `. Hourly model: ${hr.note}` : hr.used === false && hr.backtest ? ". The hourly model tested less accurately at 12-24 months, so it is not used" : "")]);
+      const ga = run.gas_anchor || {};
+      if (f.gas_long_run !== undefined) rows.push(["Gas price path", (ga.months ? `Follows ${ga.source} for ${ga.months} months (${fmt.num(ga.first, 0)} → ${fmt.num(ga.last, 0)} GBP/MWh(th)), then ` : `Starts at ${fmt.num(f.last_gas, 0)} GBP/MWh(th) and `)
+        + `moves towards ${fmt.num(f.gas_long_run, 0)} (the average of the last ${f.gas_level_years || 10} years, real) with ${fmt.num(100 * (1 - (f.phi_g || 0)), 1)}% of the gap closed each month (speed from ${(f.gas_history || []).join(" to ")}); monthly shocks of ±${fmt.num(100 * (f.sd_g || 0), 0)}%` + (ga.note ? `. Forwards: ${ga.note}` : "")]);
+      const cb = run.carbon || {};
+      rows.push(["Carbon", cb.included ? `UK ETS allowance + Carbon Price Support: about GBP ${fmt.num(cb.gbp_per_t || cb.gbp_per_t_now, 0)}/tCO2 now, ${typeof cb.path === "string" ? cb.path : "path " + JSON.stringify(cb.path)}` : (cb.note || "Not included")]);
+      if (run.long_model !== "hourly" && run.lowcarbon_ceiling) rows.push(["Low-carbon share", `Capped at ${fmt.num(100 * run.lowcarbon_ceiling, 0)}% of generation (the most seen plus 15 points) so the model does not extrapolate far beyond its data`]);
+      const dm = run.demand || {};
+      rows.push(["Electricity demand", dm.index_end ? `${dm.source}: ${fmt.num(100 * (dm.index_end - 1), 0)}% higher at the horizon than today` : `Grows ${fmt.num(100 * (run.demand_growth || 0.01), 1)}% a year${dm.source ? " (" + dm.source + ")" : ""}`]);
+      const wx = run.weather_forecast || {};
+      rows.push(["Weather forecasts", wx.used ? "The short-term model uses Open-Meteo's forecast of wind, temperature and sun for the target day (up to 7 days ahead), trained on archived forecasts as they were issued" : `Not used yet (${wx.note || "no archived forecasts"})`]);
       for (const [g, n] of Object.entries(cap)) {
         const techs = Object.entries(n).filter(([k, v]) => v && typeof v === "object" && v.p_build_consented !== undefined);
         const bySize = Object.entries(n.by_size || {}).filter(([k, v]) => v.n_cohort >= 20);
@@ -197,7 +234,7 @@ App.register({
       }
       return h("details", { class: "panel note" }, h("summary", {}, "Assumptions and method"),
         h("table", { class: "data" }, h("tbody", {}, ...rows.map(([k, v]) => h("tr", {}, h("th", {}, k), h("td", {}, v))))),
-        h("p", {}, "Not included: carbon prices (no free daily source), forward gas and power prices (licensed data), and policy changes not yet in the project database. Scenarios move one assumption at a time."));
+        h("p", {}, "Not included: policy changes not yet in the project database, and market-design changes (PESTEL scores these). Scenarios move one assumption at a time."));
     }
 
     function card(label, value, sub) {
@@ -427,7 +464,9 @@ App.register({
     function drawSkill() {
       const rows = latest.skill;
       if (!rows.length) { skillEl.appendChild(App.empty("No accuracy figures", "")); return; }
-      const label = (r) => r.model === "short" ? `${r.horizon_days} day${r.horizon_days > 1 ? "s" : ""}` : `${Math.round(r.horizon_days / 30.4)} months`;
+      const alt = { long_monthly: " (monthly model, for comparison)", long_hourly: " (hourly model, for comparison)" };
+      const label = (r) => r.model === "short" ? `${r.horizon_days} day${r.horizon_days > 1 ? "s" : ""}`
+        : `${Math.round(r.horizon_days / 30.4)} months${alt[r.model] || ""}`;
       skillEl.appendChild(h("div", { class: "table-wrap", style: { maxHeight: "40vh" } }, h("table", { class: "data" },
         h("thead", {}, h("tr", {}, h("th", {}, "Ahead"), h("th", { class: "num" }, "Typical error"), h("th", { class: "num" }, "No-change error"),
           h("th", { class: "num", title: "1 - error / no-change error" }, "Better than no-change"), h("th", { class: "num", title: "Share of actual prices inside the 10-90% band" }, "Inside band"))),
@@ -436,6 +475,39 @@ App.register({
           h("td", { class: "num" }, h("span", { class: "rval " + (r.skill > 0 ? "pos" : "neg") }, fmt.pct(100 * r.skill, 0))),
           h("td", { class: "num" }, r.coverage80 === null ? "–" : fmt.num(100 * r.coverage80, 0) + "%")))))));
       skillEl.appendChild(h("p", { class: "note" }, "Tested out of sample: each forecast was made with only the data available at the time, then compared with what happened. Errors are GBP/MWh (daily prices up to 90 days; monthly averages beyond). The band should contain about 80% of outcomes."));
+      drawLedger();
+      const dh = latest.run.data_health;
+      if (dh && ((dh.missing || []).length || Object.keys(dh.stale_days || {}).length)) {
+        const st = Object.entries(dh.stale_days || {}).map(([c, d]) => `${c} (${d} days old)`);
+        skillEl.appendChild(h("p", { class: "note warn" }, "Inputs missing or out of date at this forecast: "
+          + [...st, ...(dh.missing || []).map((c) => `${c} (no data)`)].join(", ") + ". The short-term model used their averages instead."));
+      }
+    }
+
+    // Track record: the forecasts this system actually published, scored as the outcomes arrive (forecast ledger)
+    function drawLedger() {
+      const L = latest.ledger || [];
+      skillEl.appendChild(h("h3", {}, "Track record of published forecasts"));
+      if (!L.length) {
+        skillEl.appendChild(h("p", { class: "note" }, "Every published forecast is scored against actual prices as they arrive. The first scores appear the day after a forecast is made; the longer horizons fill in over months and years."));
+        return;
+      }
+      const by = {};
+      L.forEach((r) => { (by[r.bucket] = by[r.bucket] || { order: +r.bucket_order })[r.scenario] = r; });
+      const rows = Object.entries(by).sort((a, b) => a[1].order - b[1].order);
+      const cell = (r, k, d) => r && r[k] !== null ? fmt.num(+r[k], d) : "–";
+      skillEl.appendChild(h("div", { class: "table-wrap" }, h("table", { class: "data" },
+        h("thead", {}, h("tr", {}, h("th", {}, "Ahead"), h("th", { class: "num" }, "Forecasts"), h("th", { class: "num" }, "Days scored"),
+          h("th", { class: "num", title: "Mean absolute error of the published forecast (with PESTEL)" }, "Error, published"),
+          h("th", { class: "num", title: "The same forecasts without the PESTEL adjustment" }, "Error, model only"),
+          h("th", { class: "num" }, "No-change error"), h("th", { class: "num", title: "Forecast minus actual, average" }, "Bias"),
+          h("th", { class: "num" }, "Inside band"))),
+        h("tbody", {}, ...rows.map(([b, x]) => { const c = x.central, m = x.model_only;
+          return h("tr", {}, h("td", { class: "nowrap" }, b), h("td", { class: "num" }, c ? c.runs : "–"), h("td", { class: "num" }, c ? c.n : "–"),
+            h("td", { class: "num" }, cell(c, "mae", 1)), h("td", { class: "num" }, cell(m, "mae", 1)), h("td", { class: "num" }, cell(c, "mae_naive", 1)),
+            h("td", { class: "num" }, c ? (c.bias > 0 ? "+" : "") + fmt.num(+c.bias, 1) : "–"),
+            h("td", { class: "num" }, c && c.coverage !== null ? fmt.num(100 * c.coverage, 0) + "%" : "–")); })))));
+      skillEl.appendChild(h("p", { class: "note" }, "GBP/MWh in each forecast's own money. 'Model only' is the same forecast without the PESTEL adjustment: if it is consistently lower than 'published', PESTEL is adding accuracy."));
     }
 
     async function drawNews() {

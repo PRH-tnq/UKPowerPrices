@@ -252,6 +252,30 @@
     return '<svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[name] || ICONS.dot) + "</svg>";
   }
 
+  // ------------------------------------------------------------------ reminders (things only the user can do)
+  // A box listing what the last Update found needs doing: the World Bank outlook each April / October, stale
+  // consultant editions, missing keys. Empty when there is nothing to do. Dismissing hides it for a day.
+  function remindersBox() {
+    const box = h("div", { class: "reminders", hidden: true, role: "region", "aria-label": "Reminders" });
+    let hideUntil = 0;
+    try { hideUntil = +localStorage.getItem("ukpp.remindersHidden") || 0; } catch (e) { /* storage blocked */ }
+    if (Date.now() < hideUntil) return box;
+    api("overview.reminders").then((list) => {
+      if (!list || !list.length) return;
+      const act = list.filter((r) => r.level === "action"), info = list.filter((r) => r.level !== "action");
+      const item = (r) => h("li", { class: r.level === "action" ? "act" : "" }, h("strong", {}, r.title + ": "), r.message,
+        r.link ? h("span", {}, " ", h("a", { href: r.link, target: "_blank", rel: "noopener" }, "Open")) : null);
+      box.append(h("div", { class: "rem-head" }, h("strong", {}, act.length ? `To do (${list.length})` : `Notes (${list.length})`),
+          h("button", { class: "btn small", type: "button", onclick: () => {
+            box.hidden = true;
+            try { localStorage.setItem("ukpp.remindersHidden", String(Date.now() + 864e5)); } catch (e) { /* ignore */ }
+          } }, "Hide for a day")),
+        h("ul", {}, ...act.map(item), ...info.map(item)));
+      box.hidden = false;
+    }).catch(() => {});
+    return box;
+  }
+
   // ------------------------------------------------------------------ "Update all data" button
   // Starts `python -m ukpp refresh` on this PC and shows its progress. One update runs at a time; every
   // button on every page shows the same run.
@@ -413,5 +437,5 @@
 
   window.App = { BOOT, h, $, debounce, fmt, api, chart, timeScale, zoomOpts, PALETTE, TECH_COLORS, cssVar, chartDefaults,
                  seriesPicker, seg, select, rbar, rval, drawer, loading, errorBox, empty, downloadCSV,
-                 register, route, go, setParams, parseHash, icon, meta, modules, refreshButton, apiPost, money, snapshotButton };
+                 register, route, go, setParams, parseHash, icon, meta, modules, refreshButton, remindersBox, apiPost, money, snapshotButton };
 })();

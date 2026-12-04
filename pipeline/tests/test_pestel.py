@@ -180,5 +180,33 @@ def main():
     print("[ok] PESTEL engine: mapping, new factors, loud categories get more factors, scoring, aggregation, rescoring")
 
 
+def test_stabilise():
+    """Scores are averaged over the last 3 scorings; without new evidence the centre moves at most 3/MWh."""
+    from datetime import datetime, timedelta
+    with tempfile.TemporaryDirectory() as td:
+        pdir = Path(td)
+        t0 = datetime(2026, 11, 1)
+        prev = pd.DataFrame({"key": ["E:x"], "category": "Economic", "year": [2028], "lower": [0.0], "likely": [2.0],
+                             "upper": [4.0], "scored_at": [t0]})
+        ev = pd.DataFrame(columns=["item_key", "mapped_at", "strength"])
+        def score(li, when):
+            return pd.DataFrame({"key": ["E:x"], "category": "Economic", "year": [2028], "lower": [li - 2.0],
+                                 "likely": [li], "upper": [li + 2.0], "kind": "level", "confidence": 2, "rationale": "",
+                                 "evidence": "[]", "scored_at": [when], "model": "claude-sonnet"})
+        out = E._stabilise(score(12.0, t0 + timedelta(days=3)), prev, pdir, ev, 3.0, 3)
+        assert abs(out["likely"].iloc[0] - 5.0) < 1e-9, out        # jump to 12 with no news: capped at 2 + 3
+        assert abs(out["upper"].iloc[0] - out["likely"].iloc[0] - 2.0) < 1e-9
+        ev = pd.DataFrame({"item_key": ["E:x"], "mapped_at": [t0 + timedelta(days=2)], "strength": [3]})
+        out = E._stabilise(score(12.0, t0 + timedelta(days=6)), prev, pdir, ev, 3.0, 3)
+        assert abs(out["likely"].iloc[0] - 12.0) < 1e-9, out       # new strong news: the average of 12 and 12
+        out = E._stabilise(score(20.0, t0 + timedelta(days=9)), prev, pdir, pd.DataFrame(columns=ev.columns), 3.0, 3,
+                           rebase=True)
+        assert abs(out["likely"].iloc[0] - 20.0) < 1e-9, out       # model changed: no cap, old scorings not averaged
+        rules = score(9.0, t0).assign(model="rules")
+        assert E._stabilise(rules, prev, pdir, ev, 3.0, 3)["likely"].iloc[0] == 9.0
+    print("[ok] PESTEL stability: scores averaged, moves without news capped")
+
+
 if __name__ == "__main__":
     main()
+    test_stabilise()

@@ -106,7 +106,8 @@ def cmd_probe(args):
 
 def cmd_fetch(args):
     cfg, lake, http = _ctx(args)
-    from .fetchers import agsi, ecb, eia, elexon, entsoe, fred, nationalgas, neso, ons, openmeteo, worldbank
+    from .fetchers import (agsi, desnz, ecb, eia, elexon, entsoe, fes, fred, nationalgas, neso, ons, openmeteo,
+                           openmeteo_fc, worldbank)
     start = date.fromisoformat(args.since) if args.since else cfg.start_date
     end = date.today() - timedelta(days=1)
     pstart = max(start, cfg.uk_power_start)
@@ -129,12 +130,16 @@ def cmd_fetch(args):
         ("elexon_demand_temp", 1, lambda: elexon.fetch_demand_temp(http, lake, max(pstart, date(2009, 1, 1)), end)),
         ("elexon_system_prices", 1, lambda: elexon.fetch_system_prices(http, lake, pstart, end)),
         ("openmeteo", registry.SOURCE_ID["OPENMETEO"], lambda: openmeteo.fetch(http, lake, cfg, start, end)),
+        ("openmeteo_forecast", registry.SOURCE_ID["OPENMETEO"], lambda: openmeteo_fc.fetch_forecast(http, lake, cfg)),
+        ("openmeteo_leads", registry.SOURCE_ID["OPENMETEO"], lambda: openmeteo_fc.fetch_leads(http, lake, cfg)),
         ("eia_products", registry.SOURCE_ID["EIA"], lambda: eia.fetch_spot(http, lake, key, start)),
         ("nationalgas", registry.SOURCE_ID["NGT"], lambda: nationalgas.fetch(http, lake, cfg, start, end)),
         ("neso_demand", registry.SOURCE_ID["NESO"], lambda: neso.fetch(http, lake, start)),
         ("entsoe_prices", registry.SOURCE_ID["ENTSOE"],
          lambda: entsoe.fetch(http, lake, cfg.get("api_keys", "entsoe", default=""), start, end)),
         ("ons_cpi", registry.SOURCE_ID["ONS"], lambda: ons.fetch(http, lake)),
+        ("desnz_solar", registry.SOURCE_ID["DESNZ"], lambda: desnz.fetch(http, lake)),
+        ("neso_fes", registry.SOURCE_ID["NESO_FES"], lambda: fes.fetch(http, lake)),
         ("gie_storage", registry.SOURCE_ID["GIE_AGSI"],
          lambda: agsi.fetch(http, lake, cfg.get("api_keys", "gie", default=""), start, end)),
     ]
@@ -146,6 +151,23 @@ def cmd_fetch(args):
     lake.save_series_defs()
 
 
+def cmd_backfill_hh(args):
+    """One-off: build the half-hourly history the long-term hourly model needs (Elexon wind / nuclear from 2018,
+    NESO demand and embedded wind / solar). About 15-30 minutes; later daily fetches keep it up to date."""
+    cfg, lake, http = _ctx(args)
+    from .fetchers import elexon, neso
+    since = date.fromisoformat(args.since) if args.since else elexon.HH_FROM
+    end = date.today() - timedelta(days=1)
+    with runlog.job("backfill_hh_elexon", 1) as j:
+        j["rows"] += elexon.fetch_fuelhh(http, lake, since, end, force_since=since)
+    with runlog.job("backfill_hh_neso", registry.SOURCE_ID["NESO"]) as j:
+        j["rows"] += neso.fetch(http, lake, since)
+    lake.save_series_defs()
+    for code in ("UK.GEN.WIND.HH", "UK.GEN.NUCLEAR.HH", "UK.NESO.ND.HH", "UK.NESO.EMB_WIND.HH", "UK.NESO.EMB_SOLAR.HH"):
+        d = lake.read_hh(code)
+        print(f"{code:24s} {len(d):8d} half-hours" + (f"  {d['settlement_date'].min()} -> {d['settlement_date'].max()}" if len(d) else ""))
+
+
 def cmd_import_files(args):
     cfg, lake, _ = _ctx(args)
     from .fetchers import files
@@ -153,6 +175,9 @@ def cmd_import_files(args):
         j["rows"] += files.import_manual(lake, cfg)
     with runlog.job("import_ons_sap", registry.SOURCE_ID["NGT_SAP"]) as j:
         j["rows"] += files.import_ons_sap(lake, cfg)
+    from .fetchers import worldbank_cmo
+    with runlog.job("import_worldbank_cmo", registry.SOURCE_ID["WB_PINK"]) as j:
+        j["rows"] += worldbank_cmo.import_inbox(lake, cfg)
     lake.save_series_defs()
 
 
@@ -218,10 +243,13 @@ def cmd_news(args):
     from .news.store import NewsStore
     store = NewsStore(lake.root)
     sid = registry.SOURCE_ID["NEWS"]
+    g_since = None
     with runlog.job("news_collect", sid) as j:
         j["rows"] += sources.import_oilforecast(cfg, store)
         n, status = sources.fetch_rss(http, store)
         j["rows"] += n
+        n_g, g_since = sources.fetch_guardian(http, cfg, store)
+        j["rows"] += n_g
         if args.verbose:
             for k, v in status.items():
                 runlog.log.info("  %-28s %s", k, v)
@@ -236,6 +264,8 @@ def cmd_news(args):
     else:
         with runlog.job("news_label", sid) as j:
             since = None if args.label_all else (date.today() - timedelta(days=45))
+            if since is not None and g_since is not None:
+                since = min(since, g_since)          # label a Guardian backfill too
             j["rows"] += label.label(cfg, store, limit=args.limit, since=since)
     with runlog.job("news_features", sid) as j:
         j["rows"] += features.build(lake)
@@ -252,6 +282,9 @@ def cmd_forecast(args):
         j["rows"] += len(fp)
     if fp is None:                                  # the failure is already in the log
         return
+    from .forecast import ledger
+    with runlog.job("forecast_ledger", registry.SOURCE_ID["DERIVED"]) as j:
+        j["rows"] += len(ledger.build(cfg, lake))
     import pandas as pd
     to = pd.Timestamp(args.to) if args.to else pd.Timestamp.today() + pd.DateOffset(years=2)
     c = fp[(fp["scenario"] == "central") & (pd.to_datetime(fp["target_date"]) <= to)].copy()
@@ -456,6 +489,8 @@ def main(argv=None):
     p = sp.add_parser("load-projects"); p.add_argument("--only", help="repd,gem,eia860"); p.set_defaults(fn=cmd_load_projects)
     p = sp.add_parser("dedup-projects", help="find projects recorded twice (merged at the next sync)")
     p.add_argument("--report", help="also write the merges to this CSV"); p.set_defaults(fn=cmd_dedup_projects)
+    p = sp.add_parser("backfill-hh", help="one-off: half-hourly wind, nuclear, demand and solar history (hourly model)")
+    p.add_argument("--since", help="YYYY-MM-DD (default 2018-01-01)"); p.set_defaults(fn=cmd_backfill_hh)
     sp.add_parser("reserves").set_defaults(fn=cmd_reserves)
     sp.add_parser("rollup").set_defaults(fn=cmd_rollup)
     sp.add_parser("derive").set_defaults(fn=cmd_derive)

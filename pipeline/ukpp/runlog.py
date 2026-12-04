@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import logging
 import sys
 import traceback
@@ -19,6 +20,11 @@ _ENTRIES: list[dict] = []
 _JSONL: Path | None = None   # every finished job is appended here and synced later
 
 
+class _RedactingFormatter(logging.Formatter):
+    def format(self, record):
+        return redact(super().format(record))
+
+
 def setup(log_dir: Path, verbose: bool = False) -> None:
     global _JSONL
     log_dir.mkdir(parents=True, exist_ok=True)
@@ -32,13 +38,22 @@ def setup(log_dir: Path, verbose: bool = False) -> None:
     log.setLevel(logging.DEBUG if verbose else logging.INFO)
     if log.handlers:
         return
-    fmt = logging.Formatter("%(asctime)s %(levelname)-7s %(message)s", "%Y-%m-%d %H:%M:%S")
+    fmt = _RedactingFormatter("%(asctime)s %(levelname)-7s %(message)s", "%Y-%m-%d %H:%M:%S")
     ch = logging.StreamHandler()
     ch.setFormatter(fmt)
     fh = RotatingFileHandler(log_dir / "pipeline.log", maxBytes=5_000_000, backupCount=5, encoding="utf-8")
     fh.setFormatter(fmt)
     log.addHandler(ch)
     log.addHandler(fh)
+
+
+_SECRET = re.compile(r"(?i)\b(securityToken|api[_-]?key|apikey|token|x-key|key)=([^&\s'\"]+)")
+
+
+def redact(text: str) -> str:
+    """Hide API keys that request URLs carry (ENTSO-E securityToken, EIA api_key ...) before anything is logged
+    or synced: an HTTP error message quotes the full URL."""
+    return _SECRET.sub(lambda m: f"{m.group(1)}=***", text or "")
 
 
 @contextmanager
@@ -55,8 +70,8 @@ def job(name: str, source_id: int | None = None):
         entry["message"] = ctx["warn"]
     except Exception as e:  # keep the pipeline going; record the failure
         entry["status"] = "error"
-        entry["message"] = f"{type(e).__name__}: {e}"[:2000]
-        log.error("!! %s failed: %s\n%s", name, e, traceback.format_exc())
+        entry["message"] = redact(f"{type(e).__name__}: {e}")[:2000]
+        log.error("!! %s failed: %s\n%s", name, redact(str(e)), redact(traceback.format_exc()))
     finally:
         entry["rows_written"] = int(ctx["rows"])
         entry["finished_at"] = datetime.utcnow().replace(microsecond=0)

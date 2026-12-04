@@ -83,6 +83,30 @@ def parse_csv(raw: bytes) -> pd.DataFrame:
     return pd.concat(out, ignore_index=True) if out else pd.DataFrame(columns=["series_code", "obs_date", "value"])
 
 
+HH_FROM_YEAR = 2018      # half-hourly values kept from here (the long-term hourly model, forecast/hourly.py)
+HH_COLUMNS = {"ND": "UK.NESO.ND.HH", "EMBEDDED_WIND_GENERATION": "UK.NESO.EMB_WIND.HH",
+              "EMBEDDED_SOLAR_GENERATION": "UK.NESO.EMB_SOLAR.HH"}
+
+
+def parse_csv_hh(raw: bytes) -> dict[str, pd.DataFrame]:
+    """Half-hourly national demand and embedded wind / solar (MW), as lake.write_hh frames."""
+    df = pd.read_csv(io.BytesIO(raw), low_memory=False)
+    df.columns = [str(c).strip().upper() for c in df.columns]
+    if "SETTLEMENT_DATE" not in df.columns or "SETTLEMENT_PERIOD" not in df.columns:
+        return {}
+    d = parse_dates(df["SETTLEMENT_DATE"].astype(str).str.strip().str.title()).dt.normalize()
+    sp = pd.to_numeric(df["SETTLEMENT_PERIOD"], errors="coerce")
+    out = {}
+    for col, code in HH_COLUMNS.items():
+        if col not in df.columns:
+            continue
+        v = pd.to_numeric(df[col], errors="coerce")
+        f = pd.DataFrame({"settlement_date": d, "settlement_period": sp, "value": v}).dropna()
+        f["settlement_period"] = f["settlement_period"].astype(int)
+        out[code] = f[(f["settlement_period"] >= 1) & (f["settlement_period"] <= 50)]
+    return out
+
+
 def resources(http) -> list[tuple[int, str]]:
     js = http.get(PACKAGE_URL, params={"id": DATASET}, timeout=60)
     res = (js.get("result") or {}).get("resources") or []
@@ -107,6 +131,9 @@ def fetch(http, lake, start: date) -> int:
         raw = http.get(url, as_json=False, cache=year < this_year - 1, timeout=180)
         df = parse_csv(raw)
         n = lake.write_daily(df)
+        if year >= HH_FROM_YEAR:
+            for code, hh in parse_csv_hh(raw).items():
+                lake.write_hh(code, hh)
         log.info("NESO demand %d: %d rows, %d series", year, n, df["series_code"].nunique() if n else 0)
         total += n
     return total

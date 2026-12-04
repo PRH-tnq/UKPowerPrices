@@ -18,13 +18,19 @@ Automatic sources are fetched by `python -m ukpp fetch`. File sources are downlo
 | GIE AGSI+ (free key, optional) | Gas storage fullness, stock and net withdrawal: EU, Germany, Netherlands, GB | 2011 → | GIE terms, attribution |
 | News (see FORECAST.md) | OilForecast archive (2010 →), UK energy RSS feeds, NYT Article Search backfill; labelled for GB power impact by Claude | 2010 → | Headlines and links only; articles remain the publishers' copyright |
 | ONS (no key) | UK consumer prices index D7BT (CPI, 2015=100), monthly. Puts forecasts quoted in different years' money on one basis (see OUTLOOK.md) | 1988 → | OGL v3 |
+| Open-Meteo forecast and previous-runs APIs (no key) | 16-day GB weather forecast, the last 7 days' analysis, and archived 1–7-day forecasts (from Jan 2024) for the short-term model | 2024 → | CC BY 4.0 |
+| DESNZ solar PV deployment (Energy Trends 6.3, via data.gov.uk) | UK solar capacity, all sizes incl. rooftops, monthly | 2010 → | OGL v3 |
+| NESO Future Energy Scenarios, table ED1 | Annual GB demand by pathway (projections; a table, never a daily series) | 2023–2050 | NESO Open Data Licence |
+| Guardian Open Platform (free developer key, optional) | Energy and power news, from May 2026, then daily | 2026 → | Headlines and links only |
+| Elexon / NESO half-hourly (same feeds) | Half-hourly wind, nuclear, national demand, embedded wind and solar, kept from 2018 for the hourly model (`backfill-hh` once) | 2018 → | as above |
 | FRED (fallback only) | Brent, WTI, Henry Hub when no EIA key is set. From some networks FRED never answers; the pipeline gives up after one 30-second attempt | — | Public domain |
 
 Run `python -m ukpp probe` to confirm each endpoint. For ENTSO-E and AGSI+, put the free key in `config.toml`
 `[api_keys]` (`entsoe`, `gie`); without one those jobs are skipped.
 
 **When values count as known** (used by the analysis, `analysis/timing.py`): SAP one day after its gas day,
-National Gas allocations two days after, NESO and AGSI+ one day after, everything else on its own day. A few Elexon datasets are tried in several documented
+National Gas allocations two days after, NESO 21 days after (its historic demand file is published three weeks in
+arrears), AGSI+ one day after, everything else on its own day. A few Elexon datasets are tried in several documented
 forms; the first that answers is remembered.
 
 ## Files you download
@@ -35,7 +41,8 @@ forms; the first that answers is remembered.
 | `inbox/gem/` | Global Energy Monitor trackers (XLSX), recognised by filename. Other GEM downloads in the folder (steel, cement, chemicals, coal mines, LNG carriers, finance, ownership, methane) are skipped without being opened; Integrated Power is skipped when the individual power trackers are present. Recommended: Solar, Wind, Hydropower, Bioenergy, Geothermal, Nuclear, Coal Plant, Oil and Gas Plant, Oil and Gas Extraction, Gas Infrastructure (LNG terminals, pipelines). Optionally Integrated Power Tracker | globalenergymonitor.org → each tracker → *Download Data* (short form) | `load-projects` |
 | `inbox/eia860/` | US EIA-860, **as many years as you like** (zips or extracted files, 2000 onward). All six layouts are read: 2000 xls, 2001–03 dBase, 2004–08 GenY/PRGenY, 2009–10 multi-sheet xls, 2011–12 xlsx, 2013+ `3_1_Generator`. The latest edition sets each unit's current status and capacity; earlier editions add **first mention** (first year listed as proposed), **construction start** (first year under construction) and **cancellations**. Other files in the folder (owner, utility, environmental, layout, pre-2000 surveys) are ignored. | eia.gov/electricity/data/eia860 | `load-projects` |
 | `inbox/ons/` | ONS "System Average Price (SAP) of gas" workbook: daily GB gas price from Jan 2018, published in p/kWh and converted to p/therm on import (the £/MWh version is made by `derive`). National Gas's Data Item Explorer has the same series further back (not yet wired in) | ons.gov.uk dataset page | `import-files` |
-| `inbox/manual/` | Any daily series as CSV, described in `config.toml` `[[manual_series]]` — e.g. full SAP history (National Gas Data Portal → Customisable downloads), UK ETS / EU ETS prices (e.g. Ember carbon price viewer, ICE settlement CSVs if licensed), TTF, Ofgem price cap history | — | `import-files` |
+| `inbox/manual/` | Any daily series as CSV, described in `config.toml` `[[manual_series]]` — e.g. full SAP history (National Gas Data Portal → Customisable downloads), TTF, Ofgem price cap history. **Carbon** (used by the forecast): `uka_auctions.csv` from the ICE Report Centre, report 278 (UK allowance auction results), and `eua_history.csv`, any daily EU ETS history from 2018 (e.g. investing.com *Carbon Emissions Futures* historical data). If a file's columns differ from the config, the date and price columns are found by name, and US-style dates (MM/DD/YYYY) are recognised | — | `import-files` |
+| `inbox/manual/` (World Bank) | The **Commodity Markets Outlook** price forecasts table, each April and October: the "Forecasts" PDF from worldbank.org/en/research/commodity-markets (or an Excel sheet of the same table). Any file with "CMO" or "Commodity" in its name; the "Natural gas, Europe" row ($/mmbtu) is read for each forecast year and dated to the edition. The Overview and Forecast pages remind you when a new edition is due (from 28 April / 28 October). Needs `pip install pypdf` for the PDF | — | `import-files` (in Update all data) |
 | `inbox/reserves/` | Country proved reserves: `country,year,oil_bn_bbl,gas_tcm,source` (see `_template.csv`). Energy Institute Statistical Review (country data to 2020), OPEC ASB, EIA International | — | `reserves` |
 
 ### Other organisations' forecasts and the PESTEL model (read in place, not from the inbox)

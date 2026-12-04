@@ -14,7 +14,7 @@ Rules (the shift is applied per observation before the daily panel is filled for
 | Quarterly (Q) | 1st of the quarter | quarter end + 30 days |
 | Annual (A) | 31 December | + 180 days (the Statistical Review appears around June) |
 | Project-derived capacity / reserves | commissioning date | + 183 days: year-only dates are placed at 1 July, so a unit dated "2015" may have come online in December |
-| Daily gas data (SAP +1 day; National Gas flows +2; GIE storage +1) and NESO demand/interconnectors (+1) | the day | after their publication delay |
+| Daily gas data (SAP +1 day; National Gas flows +2; GIE storage +1) and NESO demand/interconnectors (+21: published three weeks in arrears) | the day | after their publication delay |
 | Daily market and weather data | the day | that day: lag 1 means "known by the end of yesterday" |
 
 Daily EIA spot prices reach the EIA API up to a week late, but the prices themselves were published by price reporters
@@ -34,7 +34,7 @@ PROJECT_DERIVED_DELAY = 183                  # covers year-only dates placed mid
 DAILY_DELAY_DAYS = {
     "NGT_SAP": 1,     # SAP for a gas day (06:00-06:00) is final the next morning
     "NGT": 2,         # National Gas allocations are D+2 publications
-    "NESO": 1,        # NESO demand / embedded / interconnector file updated the following day
+    "NESO": 21,       # NESO historic demand data is "populated 21 days in arrears" (data portal, Dec 2026)
     "GIE_AGSI": 1,    # AGSI+ publishes the previous gas day
 }
 

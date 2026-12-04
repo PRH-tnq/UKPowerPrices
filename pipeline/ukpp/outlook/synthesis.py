@@ -2,7 +2,8 @@
 
 Input: one row per (model, year) of central values in real GBP of one year, plus which models count.
 Divergence: in a year, UKPP's central differs from the median of the other models by more than `threshold`
-(default 20%). The synthesis is the plain average of the included models' centrals (weights optional), with the
+(default 20%). The synthesis is the weighted average of the included models' centrals (run.py weights editions by
+age; config weights multiply), with the
 lowest and highest central as its range. UKPP's own forecast is not changed by any of this.
 """
 from __future__ import annotations
@@ -42,6 +43,8 @@ def status(syn: pd.DataFrame, threshold: float) -> str:
     """One sentence for the page and the command line."""
     if syn.empty:
         return "No years with more than one model to compare."
+    if not (syn["n_models"] > 1).any():
+        return "Only UKPP is current, so there is nothing to compare it with; the synthesis equals UKPP."
     d = syn[syn["diverges"]]
     if d.empty:
         lo, hi = syn["deviation"].min(), syn["deviation"].max()

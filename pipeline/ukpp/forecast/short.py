@@ -33,6 +33,8 @@ ALPHAS = [0.3, 3.0, 30.0, 300.0, 3000.0]
 REFIT_DAYS = 91
 MIN_TRAIN_DAYS = 730
 BAND_DAYS = 1095            # the 10-90% band uses the last three years of out-of-sample errors
+CAL_DAYS = 730              # ...scaled so it would have held 80% of the last two years' outcomes
+CAL_LIMITS = (0.85, 2.0)
 
 
 def features(panel: pd.DataFrame) -> pd.DataFrame:
@@ -113,8 +115,61 @@ def _fit_h(X: pd.DataFrame, y: pd.Series):
     return Ridge(best).fit(X.values, y.values), best
 
 
-def walk_forward(panel: pd.DataFrame, horizons=HORIZONS) -> tuple[pd.DataFrame, dict]:
-    """Out-of-sample predictions for every day and horizon, plus standardised errors for the bands."""
+WX_CODES = {"UK.WX.WINDPOWER": "fc_windpower", "UK.WX.HDD": "fc_hdd", "UK.WX.SOLAR": "fc_solar"}
+WX_MAX_H = 7
+
+
+def weather_fc(panel: pd.DataFrame, leads: pd.DataFrame, issued: pd.DataFrame, horizons=HORIZONS,
+               seed: int = 11) -> tuple[dict, dict, dict]:
+    """Forecast weather for the TARGET day, as known at each origin, for horizons up to WX_MAX_H days.
+
+    hist[h]  DataFrame indexed by origin date: the archived forecast made h days ahead (Open-Meteo previous runs,
+             from 2024) where it exists; before that, the weather that happened plus noise drawn with the archived
+             forecasts' own error spread at that lead (so the model learns how far to trust a forecast that far out,
+             not perfect foresight). Without any archived forecasts there is no feature.
+    live[h]  {column: value} from the latest issued forecast for the day h days after the last price.
+    info     error spread per code and lead, and how many days are real archived forecasts."""
+    hist, live, info = {}, {}, {}
+    if leads is None or leads.empty:
+        return hist, live, {"used": False, "note": "no archived forecasts yet"}
+    rng = np.random.default_rng(seed)
+    L = leads.copy()
+    L["target"] = pd.to_datetime(L["target"])
+    t0 = panel[TARGET].dropna().index.max()
+    iss = issued.copy() if issued is not None and len(issued) else None
+    if iss is not None:
+        iss["issued"], iss["target"] = pd.to_datetime(iss["issued"]), pd.to_datetime(iss["target"])
+        iss = iss[iss["issued"] == iss["issued"].max()]
+    for h in [h for h in horizons if h <= WX_MAX_H]:
+        cols = {}
+        for code, name in WX_CODES.items():
+            if code not in panel:
+                continue
+            act = panel[code]
+            fc = L[(L["lead"] == h) & (L["series_code"] == code)].set_index("target")["value"]
+            err = (fc - act.reindex(fc.index)).dropna()
+            if len(err) < 60:
+                continue
+            sd = float(err.std())
+            target_act = act.shift(-h)                              # weather on the target day, by origin
+            arch = fc.reindex(panel.index + pd.Timedelta(days=h))
+            arch.index = panel.index
+            noise = pd.Series(rng.normal(float(err.mean()), sd, len(panel)), index=panel.index)
+            col = arch.where(arch.notna(), target_act + noise)
+            cols[name] = col
+            info[f"{name}_lead{h}"] = {"error_sd": round(sd, 4), "archived_days": int(arch.notna().sum())}
+            if iss is not None:
+                v = iss[(iss["series_code"] == code) & (iss["target"] == t0 + pd.Timedelta(days=h))]["value"]
+                live.setdefault(h, {})[name] = float(v.iloc[0]) if len(v) else np.nan
+        if cols:
+            hist[h] = pd.DataFrame(cols, index=panel.index)
+    info["used"] = bool(hist)
+    return hist, live, info
+
+
+def walk_forward(panel: pd.DataFrame, horizons=HORIZONS, wx: dict | None = None) -> tuple[pd.DataFrame, dict]:
+    """Out-of-sample predictions for every day and horizon, plus standardised errors for the bands.
+    `wx` = weather_fc()'s hist: forecast weather for the target day, as known at each origin."""
     f = features(panel)
     y = panel[TARGET]
     valid_days = y.dropna().index
@@ -124,12 +179,14 @@ def walk_forward(panel: pd.DataFrame, horizons=HORIZONS) -> tuple[pd.DataFrame, 
     for h in horizons:
         target = y.shift(-h) - y
         cal = _calendar(f.index, h)
+        if wx and h in wx:
+            cal = pd.concat([cal, wx[h]], axis=1)
         for i, r0 in enumerate(refits):
             r1 = refits[i + 1] if i + 1 < len(refits) else valid_days.max() + pd.Timedelta(days=1)
             known = f.index <= r0 - pd.Timedelta(days=h)            # targets already observed at the refit date
             tm = pd.Series(known, index=f.index) & target.notna() & y.notna()
             keep, means = _prepare(f, tm)
-            X = pd.concat([f[keep].fillna(means), cal], axis=1)
+            X = pd.concat([f[keep].fillna(means), cal.fillna(cal[tm].mean())], axis=1)
             if tm.sum() < 300:
                 continue
             model, alpha = _fit_h(X[tm], target[tm])
@@ -144,26 +201,41 @@ def walk_forward(panel: pd.DataFrame, horizons=HORIZONS) -> tuple[pd.DataFrame, 
     return oos, {"refits": len(refits)}
 
 
+def calibrated_band(z: pd.Series, h: int) -> tuple[pd.Series, pd.Series, pd.Series]:
+    """10% / 50% / 90% of the standardised error for each origin, from errors known by then (an error for
+    horizon h is known h days later): quantiles of the last BAND_DAYS, then the band is scaled so that it would have
+    held 80% of the last CAL_DAYS of outcomes (scale kept within CAL_LIMITS). Without the scaling the band
+    under-covers after a change of regime, because three years of errors adapt slowly."""
+    roll = z.rolling(BAND_DAYS, min_periods=180)
+    q10, q50, q90 = (roll.quantile(q).shift(h) for q in (0.10, 0.50, 0.90))
+    # how far outside its band each past error fell (1 = on the edge)
+    up, dn = (q90 - q50).clip(lower=1e-6), (q50 - q10).clip(lower=1e-6)
+    r = np.where(z >= q50, (z - q50) / up, (q50 - z) / dn)
+    r = pd.Series(r, index=z.index).where(q50.notna())
+    scale = r.rolling(CAL_DAYS, min_periods=180).quantile(0.80).shift(h).clip(*CAL_LIMITS).fillna(1.0)
+    return q50 - scale * dn, q50, q50 + scale * up
+
+
 def skill_table(oos: pd.DataFrame) -> pd.DataFrame:
-    """MAE vs no-change, and coverage of a 10-90% band built only from errors before each origin."""
+    """MAE vs no-change, and coverage of the 10-90% band exactly as forecast_now builds it (calibrated_band)."""
     out = []
     for h, g in oos.groupby("h"):
         g = g.sort_values("origin")
         err = g["actual"] - g["pred"]
         z = err / g["vol"].clip(lower=1)
-        # the band exactly as forecast_now builds it: quantiles of the previous BAND_DAYS of standardised errors,
-        # using only errors already known at each origin (an error for horizon h is known h days later)
-        lo = z.rolling(BAND_DAYS, min_periods=180).quantile(0.10).shift(h)
-        hi = z.rolling(BAND_DAYS, min_periods=180).quantile(0.90).shift(h)
-        inside = ((z >= lo) & (z <= hi))[lo.notna()]
+        lo, _, hi = calibrated_band(z, h)
+        known = z.rolling(BAND_DAYS, min_periods=180).count().shift(h).notna()
+        inside = ((z >= lo) & (z <= hi))[known]
         mae, mae0 = err.abs().mean(), g["actual"].abs().mean()
         out.append({"h": h, "n": len(g), "mae": mae, "mae_naive": mae0, "skill": 1 - mae / mae0,
                     "coverage80": float(inside.mean()) if len(inside) else np.nan})
     return pd.DataFrame(out).set_index("h")
 
 
-def forecast_now(panel: pd.DataFrame, oos: pd.DataFrame, horizons=HORIZONS) -> pd.DataFrame:
-    """Fit on everything known now; median and 10/90% band per horizon from out-of-sample errors (last 3 years)."""
+def forecast_now(panel: pd.DataFrame, oos: pd.DataFrame, horizons=HORIZONS, wx: dict | None = None,
+                 wx_live: dict | None = None) -> pd.DataFrame:
+    """Fit on everything known now; median and 10/90% band per horizon from out-of-sample errors (last 3 years).
+    `wx` / `wx_live` = weather_fc()'s hist and live: the latest issued forecast is used for the target day."""
     f = features(panel)
     y = panel[TARGET]
     t0 = y.dropna().index.max()
@@ -173,14 +245,27 @@ def forecast_now(panel: pd.DataFrame, oos: pd.DataFrame, horizons=HORIZONS) -> p
         tm = target.notna() & y.notna()
         keep, means = _prepare(f, tm)
         cal = _calendar(f.index, h)
+        if wx and h in wx:
+            w = wx[h].copy()
+            for k, v in (wx_live or {}).get(h, {}).items():      # today's forecast for the target day
+                if k in w and np.isfinite(v):
+                    w.loc[t0, k] = v
+            cal = pd.concat([cal, w], axis=1)
+        cal = cal.fillna(cal[tm].mean())
         X = pd.concat([f[keep].fillna(means), cal], axis=1)
         model, alpha = _fit_h(X[tm], target[tm])
         x0 = X.loc[[t0]].values
         d = float(model.predict(x0)[0])
-        g = oos[(oos["h"] == h) & (oos["origin"] >= t0 - pd.Timedelta(days=BAND_DAYS))]
-        z = ((g["actual"] - g["pred"]) / g["vol"].clip(lower=1)).dropna()
+        g = oos[oos["h"] == h].sort_values("origin")
+        zall = ((g["actual"] - g["pred"]) / g["vol"].clip(lower=1)).dropna()
         vol = float(f["vol30"].loc[t0]) if pd.notna(f["vol30"].loc[t0]) else float(f["vol30"].dropna().iloc[-1])
-        q = z.quantile([0.1, 0.5, 0.9]).values if len(z) > 50 else np.array([-1.28, 0, 1.28]) * np.sqrt(h)
+        if len(zall) > 200:
+            # the calibrated band as it stands now: append a placeholder origin h days ahead so .shift(h) lands on it
+            ext = pd.concat([zall, pd.Series([np.nan] * h)], ignore_index=True)
+            lo, mid, hi = calibrated_band(ext, h)
+            q = np.array([lo.iloc[-1], mid.iloc[-1], hi.iloc[-1]])
+        else:
+            q = np.array([-1.28, 0, 1.28]) * np.sqrt(h)
         base = float(y.loc[t0])
         out.append({"h": h, "date": t0 + pd.Timedelta(days=h), "p50": base + d + q[1] * vol,
                     "p10": base + d + q[0] * vol, "p90": base + d + q[2] * vol, "alpha": alpha,

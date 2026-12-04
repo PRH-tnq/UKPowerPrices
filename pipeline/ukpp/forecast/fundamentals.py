@@ -42,24 +42,27 @@ def monthly_inputs(lake, real_year: int | None = None) -> pd.DataFrame:
     the result 'today's money' would understate every older month and pull the long-run gas level down."""
     codes = ["UK.POWER.MID.BASE", "UK.GAS.SAP.GBPMWH", "UK.GEN.WIND", "UK.GEN.NUCLEAR", "UK.GEN.TOTAL",
              "UK.NESO.EMBEDDED.WIND", "UK.NESO.EMBEDDED.SOLAR", "CAP.OPER.WIND_ALL.GBR", "CAP.OPER.SOLAR.GBR",
-             "CAP.OPER.NUCLEAR.GBR"]
+             "CAP.OPER.NUCLEAR.GBR", "UK.DESNZ.SOLAR.CAP", "UK.CARBON.UKA", "EU.CARBON.EUA", "FX.GBPEUR",
+             "FX.GBPUSD", "GAS.EUROPE.IMF"]
     d = lake.read_daily(codes=codes)
     w = d.pivot_table(index="obs_date", columns="series_code", values="value")
     w.index = pd.to_datetime(w.index)
     w = w.reindex(pd.date_range(w.index.min(), w.index.max(), freq="D"))
-    for c in [c for c in w.columns if c.startswith("CAP.")]:
-        w[c] = w[c].ffill()
+    for c in [c for c in w.columns if c.startswith("CAP.") or c in ("GAS.EUROPE.IMF",)]:
+        w[c] = w[c].ffill(limit=None if c.startswith("CAP.") else 31)
     m = w.resample("MS").mean()
     cnt = w["UK.POWER.MID.BASE"].resample("MS").count()
     out = pd.DataFrame(index=m.index)
     out["price"] = m["UK.POWER.MID.BASE"].where(cnt >= 20)
     out["gas"] = m.get("UK.GAS.SAP.GBPMWH")
+    out["gas_hist"] = gas_history(m, out["gas"])
+    out["carbon_th"] = carbon_cost(m)
     if real_year is not None:
         from ..outlook.basis import Deflator
         f = Deflator.from_lake(lake).to_real(np.ones(len(m)), m.index, "nominal", real_year).values
         out["deflator"] = f
-        out["price"] = out["price"] * f
-        out["gas"] = out["gas"] * f
+        for c in ("price", "gas", "gas_hist", "carbon_th"):
+            out[c] = out[c] * f
     emb_w = m.get("UK.NESO.EMBEDDED.WIND", pd.Series(np.nan, index=m.index)) * MW_TO_GWH_DAY
     emb_s = m.get("UK.NESO.EMBEDDED.SOLAR", pd.Series(np.nan, index=m.index)) * MW_TO_GWH_DAY
     has_emb = emb_w.notna() & emb_s.notna()
@@ -71,37 +74,110 @@ def monthly_inputs(lake, real_year: int | None = None) -> pd.DataFrame:
     out["lowcarbon"] = (out["wind_gen"] + out["solar_gen"] + out["nuclear_gen"]) / out["total_gen"]
     out["wind_cap"] = m.get("CAP.OPER.WIND_ALL.GBR")
     out["solar_cap"] = m.get("CAP.OPER.SOLAR.GBR")
+    if "UK.DESNZ.SOLAR.CAP" in m and m["UK.DESNZ.SOLAR.CAP"].notna().sum() >= 24:
+        # all solar incl. rooftops (DESNZ): output per MW is then measured against the whole fleet, matching the
+        # capacity path (REPD pipeline + small solar, pipeline_build.small_solar_path)
+        out["solar_cap"] = m["UK.DESNZ.SOLAR.CAP"].where(m["UK.DESNZ.SOLAR.CAP"].notna(), out["solar_cap"])
     out["nuclear_cap"] = m.get("CAP.OPER.NUCLEAR.GBR")
     return out
 
 
-def _design(df: pd.DataFrame) -> pd.DataFrame:
+MWH_PER_MMBTU = 0.293071
+EF_GAS_T_PER_MWH_TH = 0.184          # tCO2 per MWh of gas burned (gross calorific value)
+UK_ETS_START = pd.Timestamp("2021-05-01")
+# Carbon Price Support (GBP/tCO2) by the financial year it took effect; frozen at 18 since April 2016
+CPS = [(pd.Timestamp("2013-04-01"), 4.94), (pd.Timestamp("2014-04-01"), 9.55), (pd.Timestamp("2015-04-01"), 18.08),
+       (pd.Timestamp("2016-04-01"), 18.00)]
+
+
+def gas_history(m: pd.DataFrame, sap: pd.Series) -> pd.Series:
+    """SAP where published; before it, the World Bank's European gas price (USD/MMBtu, from 1995) in GBP/MWh,
+    scaled to SAP over the months both exist. Used only to estimate how fast gas prices revert, which needs
+    decades rather than the nine years of SAP in the lake."""
+    if "GAS.EUROPE.IMF" not in m or "FX.GBPUSD" not in m:
+        return sap.copy()
+    wb = m["GAS.EUROPE.IMF"] / m["FX.GBPUSD"] / MWH_PER_MMBTU
+    both = (sap > 0) & (wb > 0)
+    k = float((sap[both] / wb[both]).median()) if both.sum() >= 12 else 1.0
+    return sap.where(sap.notna(), wb * k)
+
+
+def carbon_cost(m: pd.DataFrame) -> pd.Series:
+    """Carbon cost of burning gas, GBP per MWh thermal: 0.184 t/MWh x (UK ETS allowance from May 2021, EU ETS
+    allowance in GBP before, + Carbon Price Support). NaN where no allowance price is in the lake."""
+    ets = pd.Series(np.nan, index=m.index)
+    if "EU.CARBON.EUA" in m and "FX.GBPEUR" in m:
+        ets = m["EU.CARBON.EUA"] * m["FX.GBPEUR"]
+    if "UK.CARBON.UKA" in m:
+        ets = ets.where(m.index < UK_ETS_START, m["UK.CARBON.UKA"]).where(
+            ~((m.index >= UK_ETS_START) & m["UK.CARBON.UKA"].isna()), ets)
+    cps = pd.Series(0.0, index=m.index)
+    for start, v in CPS:
+        cps[m.index >= start] = v
+    return EF_GAS_T_PER_MWH_TH * (ets + cps)
+
+
+def _fuel(df: pd.DataFrame, carbon: bool) -> pd.Series:
+    return df["gas"] + df["carbon_th"] if carbon else df["gas"]
+
+
+def _design(df: pd.DataFrame, carbon: bool = False) -> pd.DataFrame:
+    """'gas' is the fuel cost per MWh thermal: SAP, plus carbon when the model uses it (model['carbon'])."""
     mo = df.index.month
-    return pd.DataFrame({"const": 1.0, "gas": df["gas"], "lowcarbon": df["lowcarbon"],
-                         "gas_x_lc": df["gas"] * df["lowcarbon"],
+    g = _fuel(df, carbon)
+    return pd.DataFrame({"const": 1.0, "gas": g, "lowcarbon": df["lowcarbon"],
+                         "gas_x_lc": g * df["lowcarbon"],
                          "sin": np.sin(2 * np.pi * mo / 12), "cos": np.cos(2 * np.pi * mo / 12)}, index=df.index)
 
 
-def fit(df: pd.DataFrame) -> dict:
+GAS_HISTORY_FROM = "2005-01-01"      # months used to estimate how fast gas reverts and how volatile it is
+GAS_LEVEL_YEARS = 10                 # the long-run level is the average (log, real) of the most recent years
+
+
+def fit(df: pd.DataFrame, history_from: str = GAS_HISTORY_FROM, level_years: int = GAS_LEVEL_YEARS) -> dict:
     d = df.dropna(subset=["price", "gas", "lowcarbon"])
     # keep a consistent definition of the low-carbon share: if NESO embedded data covers only part of the
     # sample, use the months that include it when there are enough of them
     if d["embedded_included"].sum() >= 48 and not d["embedded_included"].all():
         d = d[d["embedded_included"]]
-    X, y = _design(d), d["price"]
+    # carbon enters as part of the fuel cost only if the allowance price covers (nearly) the whole sample
+    carbon = "carbon_th" in d and d["carbon_th"].notna().mean() >= 0.95
+    if carbon:
+        d = d[d["carbon_th"].notna()]
+    X, y = _design(d, carbon), d["price"]
     res = sm.OLS(y, X).fit(cov_type="HAC", cov_kwds={"maxlags": 6})
     e = res.resid
     phi_e = float(np.clip(e.autocorr(1), 0, 0.95)) if len(e) > 12 else 0.0
     sd_innov = float(np.std(e[1:].values - phi_e * e[:-1].values, ddof=1))
-    lg = np.log(df["gas"].dropna().clip(lower=1))
+    # gas: speed and volatility from the long history, level from the recent years
+    gh = df["gas_hist"] if "gas_hist" in df else df["gas"]
+    gh = gh[gh.index >= pd.Timestamp(history_from)].dropna()
+    lg = np.log(gh.clip(lower=1))
     g = sm.OLS(lg.iloc[1:].values, sm.add_constant(lg.iloc[:-1].values)).fit()
     phi_g = float(np.clip(g.params[1], 0, 0.99))
-    mu_g = float(g.params[0] / (1 - phi_g))
     sd_g = float(np.std(g.resid, ddof=2))
+    recent = lg[lg.index >= lg.index.max() - pd.DateOffset(years=level_years)]
+    mu_g = float(recent.mean())
+    last_c = float(df["carbon_th"].dropna().iloc[-1]) if carbon else 0.0
     return {"params": res.params, "cov": res.cov_params(), "r2": float(res.rsquared), "n": int(res.nobs),
             "phi_e": phi_e, "sd_e": sd_innov, "phi_g": phi_g, "mu_g": mu_g, "sd_g": sd_g,
             "gas_long_run": float(np.exp(mu_g)), "last_gas": float(df["gas"].dropna().iloc[-1]),
+            "gas_history": (str(gh.index.min().date()), str(gh.index.max().date())), "gas_level_years": level_years,
+            "carbon": bool(carbon), "last_carbon_th": last_c,
             "resid_last": float(e.iloc[-1]), "sample": (str(d.index.min().date()), str(d.index.max().date()))}
+
+
+def implied_gas(model: dict, power: pd.Series, lc: pd.Series, carbon_th: pd.Series | None = None) -> pd.Series:
+    """The gas price (GBP/MWh th) at which the fitted model gives `power` (e.g. a forward price), month by month:
+    gas = (power - a - c*lc - seasonal) / (b + d*lc) - carbon. Clipped to 3-300."""
+    p = model["params"]
+    mo = power.index.month
+    lcv = lc.reindex(power.index).values
+    seas = p["sin"] * np.sin(2 * np.pi * mo / 12) + p["cos"] * np.cos(2 * np.pi * mo / 12)
+    slope = p["gas"] + p["gas_x_lc"] * lcv
+    fuel = (power.values - p["const"] - p["lowcarbon"] * lcv - seas) / np.where(slope > 0.5, slope, np.nan)
+    c = carbon_th.reindex(power.index).values if (carbon_th is not None and model.get("carbon")) else 0.0
+    return pd.Series(np.clip(fuel - c, 3, 300), index=power.index)
 
 
 def lowcarbon_cap(df: pd.DataFrame) -> float:
@@ -127,9 +203,11 @@ def lowcarbon_profiles(df: pd.DataFrame) -> dict:
     return out
 
 
-def lowcarbon_path(df: pd.DataFrame, caps: pd.DataFrame, months: pd.DatetimeIndex, demand_growth: float) -> pd.Series:
+def lowcarbon_path(df: pd.DataFrame, caps: pd.DataFrame, months: pd.DatetimeIndex, demand_growth: float,
+                   demand_index: pd.Series | None = None) -> pd.Series:
     """Projected low-carbon share: generation per MW by calendar month (last 3 years) x capacity / demand,
-    held at lowcarbon_cap()."""
+    held at lowcarbon_cap(). Demand grows by `demand_index` (FES, 1.0 in the first month) when given, else at
+    `demand_growth` a year."""
     prof = lowcarbon_profiles(df)
     out = {}
     for group in ("wind", "solar", "nuclear"):
@@ -137,20 +215,48 @@ def lowcarbon_path(df: pd.DataFrame, caps: pd.DataFrame, months: pd.DatetimeInde
     gen = pd.DataFrame(out, index=months).fillna(0.0)
     dem_prof = prof["demand"]
     years = (months - months[0]).days / 365.25
-    demand = dem_prof.reindex(months.month).values * (1 + demand_growth) ** years
+    growth = demand_index.reindex(months).values if demand_index is not None else (1 + demand_growth) ** years
+    demand = dem_prof.reindex(months.month).values * growth
     return (gen.sum(axis=1) / demand).clip(0, lowcarbon_cap(df))
 
 
+def gas_centre(model: dict, months: pd.DatetimeIndex, gas_anchor: float = 1.0,
+               forward: pd.Series | None = None) -> np.ndarray:
+    """Log of the central gas path by month. Without forwards: the long-run level (x gas_anchor). With forwards
+    (GBP/MWh th, real, by month): the forward curve while it lasts, then back to the long-run level at the fitted
+    speed. A scenario's multiplier phases in across the forward months, so near-term scenarios stay near the market."""
+    mu = model["mu_g"] + np.log(gas_anchor)
+    T = len(months)
+    if forward is None or forward.dropna().empty:
+        return np.full(T, mu)
+    f = forward.reindex(months)
+    k_last = int(np.flatnonzero(f.notna().values).max()) if f.notna().any() else -1
+    f = np.log(f.interpolate(limit_area="inside").values)
+    out = np.empty(T)
+    for t in range(T):
+        if t <= k_last and np.isfinite(f[t]):
+            out[t] = f[t] + np.log(gas_anchor) * (t + 1) / (k_last + 1)
+        else:
+            base = out[k_last] if k_last >= 0 else mu
+            out[t] = mu + model["phi_g"] ** (t - k_last) * (base - mu)
+    return out
+
+
 def simulate(model: dict, months: pd.DatetimeIndex, lc: pd.Series, gas_anchor: float = 1.0,
-             n: int = N_SIMS, seed: int = 7, start_gas: float | None = None) -> np.ndarray:
+             n: int = N_SIMS, seed: int = 7, start_gas: float | None = None, forward: pd.Series | None = None,
+             carbon_path: pd.Series | None = None) -> np.ndarray:
+    """Price and gas paths. Gas = central path (gas_centre) x a log-AR(1) deviation that starts from today's gas
+    and fades at the fitted speed; the fuel cost in the price equation adds the carbon path when the model uses it."""
     rng = np.random.default_rng(seed)
     T = len(months)
-    mu = model["mu_g"] + np.log(gas_anchor)
-    lg = np.full(n, np.log(start_gas or model["last_gas"]))
+    m = gas_centre(model, months, gas_anchor, forward)
+    x = np.full(n, np.log(start_gas or model["last_gas"]) - m[0])
     gas = np.empty((n, T))
     for t in range(T):
-        lg = mu + model["phi_g"] * (lg - mu) + rng.normal(0, model["sd_g"], n)
-        gas[:, t] = np.exp(lg)
+        x = model["phi_g"] * x + rng.normal(0, model["sd_g"], n)
+        gas[:, t] = np.exp(m[t] + x)
+    cpath = (carbon_path.reindex(months).ffill().bfill().fillna(model.get("last_carbon_th", 0.0)).values
+             if (model.get("carbon") and carbon_path is not None) else np.full(T, model.get("last_carbon_th", 0.0)))
     beta = rng.multivariate_normal(model["params"].values, model["cov"].values, n)
     mo = months.month.values
     X = np.stack([np.ones(T), np.zeros(T), lc.values, np.zeros(T), np.sin(2 * np.pi * mo / 12),
@@ -159,7 +265,7 @@ def simulate(model: dict, months: pd.DatetimeIndex, lc: pd.Series, gas_anchor: f
     e = np.full(n, model["resid_last"])
     for t in range(T):
         e = model["phi_e"] * e + rng.normal(0, model["sd_e"], n)
-        xg = gas[:, t]
+        xg = gas[:, t] + cpath[t]
         price[:, t] = (beta[:, 0] + beta[:, 1] * xg + beta[:, 2] * X[2, t] + beta[:, 3] * xg * X[2, t]
                        + beta[:, 4] * X[4, t] + beta[:, 5] * X[5, t] + e)
     return price, gas

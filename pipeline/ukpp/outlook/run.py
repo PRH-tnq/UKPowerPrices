@@ -176,6 +176,8 @@ def run(cfg, lake, force: bool = False) -> dict:
         st["outlook_files"] = seen
         lake.save_state(st)
     tp = store.read()
+    # gas forward curves (provider named NBP / gas) feed the forecast's gas path (forecast/anchors.py), not this page
+    tp = tp[~tp["provider"].astype(str).str.contains("nbp|gas|carbon", case=False, regex=True)] if len(tp) else tp
     if len(tp):
         latest_v = tp.groupby("provider")["vintage"].max()
         for (prov, vin), part in tp.groupby(["provider", "vintage"]):
@@ -215,10 +217,31 @@ def run(cfg, lake, force: bool = False) -> dict:
     include = mdf.loc[mdf["in_synthesis"] == 1, "code"].tolist()
     excl = [str(x) for x in (oc("exclude_from_synthesis") or [])] + ["UKPP_MODEL"]
     include = [c for c in include if c not in excl and not any(c.startswith(e) for e in excl)]
-    syn = SY.synthesise(central, include, threshold, oc("weights"))
+    # age weighting: an edition's weight halves every `age_half_life_months`; editions older than
+    # `max_age_months` leave the average (they stay on the page). UKPP and live models have no vintage: weight 1.
+    half = float(oc("age_half_life_months", 6))
+    max_age = float(oc("max_age_months", 12))
+    ages = {r.code: (as_of - pd.Timestamp(r.vintage)).days / 30.44 for r in mdf.itertuples()
+            if r.code in include and pd.notna(r.vintage)}
+    too_old = [c for c, a in ages.items() if a > max_age]
+    include = [c for c in include if c not in too_old]
+    user_w = oc("weights") or {}
+    weights = {c: float(user_w.get(c, 1.0)) * (0.5 ** (ages[c] / half) if c in ages else 1.0) for c in include}
+    mdf["synthesis_weight"] = mdf["code"].map(weights).fillna(0.0).round(4)
+    mdf.loc[mdf["code"].isin(too_old), "in_synthesis"] = 0
+    for c, w in weights.items():
+        if c in ages:
+            i = mdf.index[mdf["code"] == c]
+            mdf.loc[i, "notes"] = (mdf.loc[i, "notes"].fillna("") + f" Weight in the synthesis {w:.2f} ({ages[c]:.0f} months old).").str.strip()
+    mdf["age_months"] = mdf["code"].map(lambda c: round(ages[c], 1) if c in ages else None)
+    syn = SY.synthesise(central, include, threshold, weights)
     a = vdf[vdf["model_code"] == "ACTUAL"].assign(year=lambda x: pd.to_datetime(x["period_start"]).dt.year)
     syn["actual_to_date"] = a.set_index("year")["value_real"].reindex(syn.index)
     stat = SY.status(syn, threshold)
+    if too_old:
+        names = mdf.set_index("code").loc[too_old, "name"].tolist()
+        stat += (f" Left out of the average as more than {max_age:.0f} months old: {', '.join(names)}"
+                 " - load newer editions to restore them.")
     stale_m = int(oc("stale_months", 6))
     stale = mdf[(mdf["in_synthesis"] == 1) & mdf["vintage"].notna()].copy()
     if len(stale):
@@ -238,7 +261,16 @@ def run(cfg, lake, force: bool = False) -> dict:
     meta = {"generated_at": datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"), "ref_year": ref_year,
             "as_of": str(as_of.date()), "forecast_run": fmeta.get("id"), "threshold": threshold,
             "future_inflation": defl.g, "cpi_to": str(defl.monthly.index.max()) if defl.has_data else None,
-            "included": include, "status": stat, "pestel": pestel_info, "messages": msgs}
+            "included": include, "weights": weights, "age_half_life_months": half, "max_age_months": max_age,
+            "status": stat, "pestel": pestel_info, "messages": msgs}
+    from .. import reminders
+    try:
+        meta["reminders"] = reminders.collect(cfg, lake)
+        for r in meta["reminders"]:
+            log.info("reminder: %s - %s", r["title"], r["message"])
+    except Exception as e:                       # reminders must never stop the outlook
+        log.warning("reminders: %s", e)
+        meta["reminders"] = []
     (out_dir / "meta.json").write_text(json.dumps(meta, indent=1, default=str), encoding="utf-8")
     st = lake.state()
     st["outlook_pending"] = True

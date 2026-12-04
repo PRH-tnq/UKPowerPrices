@@ -55,6 +55,12 @@ data** (the `pestel` step runs after the news and before the forecast) and feeds
      a reference line.
    - The short-term model (days 1–45) already uses the news through its own features, so it is not adjusted.
 
+**Stability.** Each factor's score is the average of its last three scorings (`smooth_scorings`), and without new
+strong evidence (strength 2+) since its last scoring, a factor's most-likely value moves at most GBP 3/MWh per
+rescoring (`max_step_without_news`). Claude's raw scores are kept in `data/lake/pestel/scores_history.parquet`.
+When UKPP's own model changes (e.g. monthly -> hourly long-term model; `pestel/baseline.json`), every category is
+rescored against the new baseline at once, with no averaging over old scorings and no cap.
+
 ## The page
 
 - **PESTEL impact on the UKPP forecast:** the adjustment by category and year (stacked), the total, and its

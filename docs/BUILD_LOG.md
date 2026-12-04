@@ -1,5 +1,51 @@
 # Build log
 
+## Gas and carbon paths without paid forwards (4 Dec 2026)
+
+Free forward curves for GB gas and power do not exist. The forecast's gas anchor now falls back to the forecasters'
+own gas assumptions: Aurora (Central/Low/High, GBP/MWh) and Cornwall Insight (p/therm) are read from the workbooks
+already in the Third Party folder, plus the World Bank's European gas forecast from a two-line CSV (April 2026
+figures to start). Age-weighted like the synthesis; Low/High cases drive the gas scenarios; carbon follows their
+paths too. Importer version 2 re-reads every file once. On today's files only the World Bank edition is young enough
+(weight 0.44); Aurora (17 months) and Cornwall Insight (14 months) take over again when new editions arrive.
+
+Then: the World Bank figures come from the CMO forecasts PDF (or Excel) saved in `inbox/manual`
+(`fetchers/worldbank_cmo.py`, run by `import-files`), and a reminders box on the Overview and Forecast pages says
+when a new edition is due and what else needs a person (`ukpp/reminders.py`, stored with the outlook metadata).
+
+## The audit's twelve improvements (4 Dec 2026)
+
+Phil asked for all twelve recommendations of the audit. Built in three stages; details in FORECAST.md,
+DATA_SOURCES.md, OUTLOOK.md and PESTEL.md.
+
+| # | Improvement | Where | Needs from Phil |
+|---|---|---|---|
+| 1 | Synthesis weights editions by age (half-life 6 months), drops those over 12 months | outlook/run.py | new editions |
+| 2 | Gas follows NBP forwards, or the gas implied by power forwards, then reverts; reversion speed from 2005 (SAP + World Bank) and level from the last 10 real years | forecast/anchors.py, fundamentals.py | a current Bloomberg file (monthly) |
+| 3 | 16-day weather forecasts; archived 1-7 day forecasts train the short-term model; provisional recent weather fills the ERA5 lag | fetchers/openmeteo_fc.py, short.weather_fc | - |
+| 4 | Carbon (UK ETS / EU ETS + CPS) in the fuel cost of both long-term models | fundamentals.carbon_cost, anchors.carbon_path | two CSV files |
+| 5 | Guardian Open Platform news, backfilled from May 2026 and labelled | news/sources.fetch_guardian | free key |
+| 6 | ENTSO-E and AGSI+ used once keys are set; NESO dated 21 days in arrears (it was assumed 1 day: a train/live mismatch) | analysis/timing.py | free keys |
+| 7 | Forecast ledger: every published forecast scored against outturn, with and without PESTEL | forecast/ledger.py, migration 009, Forecast page | - |
+| 8 | Bands calibrated to 80% over the last two years (scale 0.85-2x), identical in test and live | short.calibrated_band | - |
+| 9 | PESTEL scores averaged over 3 scorings; at most GBP 3/MWh move without new strong evidence | pestel/engine._stabilise | - |
+| 10 | Hourly residual-demand long-term model with batteries; chosen automatically when it backtests no worse | forecast/hourly.py | `ukpp backfill-hh` once |
+| 11 | Demand from NESO FES ED1 (median pathway by default) | fetchers/fes.py | - |
+| 12 | Rooftop solar from DESNZ deployment statistics | fetchers/desnz.py, pipeline_build.small_solar_path | - |
+
+Also: API keys are redacted from logs and the job log (an HTTP error quotes the request URL, which carries the
+ENTSO-E and EIA keys); manual CSV imports find their date and price columns by name and recognise US dates.
+
+First real-data run (4 Dec 2026): weather forecasts lifted short-term skill at 1-5 days (day 1 11% -> 15%, day 3
+17% -> 20%); band coverage 78-79%. DESNZ reader rewritten for the published layout (it first took Northern
+Ireland's installation count); GB solar 23.1 GW. After `backfill-hh` the hourly model beat the monthly one in the
+backtest and is in use; its curve is held flat outside the data and its bands calibrated (scale 1.54). PESTEL
+rescores everything when UKPP's model changes.
+
+Tests added: test_weather_fc, test_anchors, test_hourly, test_ledger, test_feeds, test_pestel (stability). All
+unit tests and the end-to-end run pass. Not yet verified on real data: the hourly model (needs `backfill-hh`),
+the DESNZ and FES readers against the live files, the Open-Meteo previous-runs API, the Guardian API.
+
 ## Audit of the whole system, and a 10-year forward look (4 Dec 2026)
 
 Phil asked for a full audit (analytical errors, duplication, data and method weaknesses, ways to add rigour) and

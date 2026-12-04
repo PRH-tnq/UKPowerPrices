@@ -45,8 +45,45 @@ def parse_dates(col: pd.Series, fmt: str | None = None, dayfirst: bool = True) -
     if iso.any():
         out[iso] = pd.to_datetime(txt[iso].str.slice(0, 10), format="%Y-%m-%d", errors="coerce")
     if (~iso).any():
-        out[~iso] = pd.to_datetime(txt[~iso], dayfirst=dayfirst, errors="coerce")
+        rest = txt[~iso]
+        # numeric d/m/y or m/d/y: settle the order from the data (a first field over 12 must be a day, a second
+        # field over 12 must be a day too) - US-style exports (MM/DD/YYYY) would otherwise be read as UK dates
+        parts = rest.str.extract(r"^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})")
+        if parts.notna().all(axis=1).mean() > 0.9:
+            a, b = pd.to_numeric(parts[0], errors="coerce"), pd.to_numeric(parts[1], errors="coerce")
+            if (b > 12).any() and not (a > 12).any():
+                dayfirst = False
+            elif (a > 12).any():
+                dayfirst = True
+        out[~iso] = pd.to_datetime(rest, dayfirst=dayfirst, errors="coerce")
     return out
+
+
+DATE_WORDS = ("date", "day", "time")
+VALUE_WORDS = ("clearing", "settle", "close", "price", "last", "value")
+
+
+def guess_columns(df: pd.DataFrame) -> tuple[str | None, str | None]:
+    """(date column, value column) for files whose headers differ from the config: the first column whose name
+    says date and whose values parse as dates; the first numeric column whose name says price, in VALUE_WORDS order."""
+    dcol = None
+    for c in df.columns:
+        if any(w in str(c).lower() for w in DATE_WORDS) and parse_dates(df[c]).notna().mean() > 0.8:
+            dcol = c
+            break
+    vcol = None
+    for w in VALUE_WORDS:
+        for c in df.columns:
+            if c == dcol or w not in str(c).lower() or "change" in str(c).lower() or "%" in str(c):
+                continue
+            v = pd.to_numeric(df[c].astype(str).str.replace(",", "").str.replace("£", "").str.replace("€", ""),
+                              errors="coerce")
+            if v.notna().mean() > 0.8:
+                vcol = c
+                break
+        if vcol is not None:
+            break
+    return dcol, vcol
 
 
 def import_manual(lake, cfg) -> int:
@@ -65,10 +102,15 @@ def import_manual(lake, cfg) -> int:
             df = _read_any(Path(f))
             dcol, vcol = spec["date_col"], spec["value_col"]
             if dcol not in df or vcol not in df:
-                log.warning("manual %s: %s lacks columns %s/%s (has %s)", code, f, dcol, vcol, list(df.columns)[:10])
-                continue
+                g_d, g_v = guess_columns(df)
+                if g_d is None or g_v is None:
+                    log.warning("manual %s: %s lacks columns %s/%s (has %s)", code, f, dcol, vcol, list(df.columns)[:10])
+                    continue
+                log.info("manual %s: %s has no %s/%s columns; using %r and %r", code, Path(f).name, dcol, vcol, g_d, g_v)
+                dcol, vcol = g_d, g_v
             dates = parse_dates(df[dcol], spec.get("date_format"), spec.get("dayfirst", True))
-            vals = pd.to_numeric(df[vcol].astype(str).str.replace(",", "").str.replace("£", ""), errors="coerce")
+            vals = pd.to_numeric(df[vcol].astype(str).str.replace(",", "").str.replace("£", "").str.replace("€", ""),
+                                 errors="coerce")
             out = pd.DataFrame({"series_code": code, "obs_date": dates, "value": vals}).dropna()
             n = lake.write_daily(out)
             log.info("manual %-26s %6d rows from %s", code, n, Path(f).name)

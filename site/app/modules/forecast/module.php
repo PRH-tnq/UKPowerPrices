@@ -30,14 +30,26 @@ return [
                               WHERE run_id = ? ORDER BY model DESC, horizon_days', [$run['id']]);
             $runs = Db::all("SELECT id, started_at FROM analysis_run WHERE kind = 'forecast' AND status = 'ok'
                              ORDER BY started_at DESC LIMIT 10");
+            // the ledger: published forecasts scored against outturn, pooled over runs (weighted by days scored)
+            try {
+                $ledger = Db::all('SELECT scenario, bucket, bucket_order, COUNT(DISTINCT run_id) runs, SUM(n) n,
+                                          SUM(mae * n) / SUM(n) mae, SUM(bias * n) / SUM(n) bias,
+                                          SUM(coverage * n) / SUM(n) coverage, SUM(mae_naive * n) / SUM(n) mae_naive,
+                                          MIN(as_of) first_as_of, MAX(as_of) last_as_of
+                                   FROM forecast_ledger GROUP BY scenario, bucket, bucket_order ORDER BY bucket_order, scenario');
+            } catch (\Throwable $e) { $ledger = []; }
             return ['run' => ['id' => (int)$run['id'], 'started_at' => $run['started_at'], 'summary' => $run['summary'],
                               'as_of' => $p['as_of'] ?? null, 'demand_growth' => $p['demand_growth'] ?? null,
                               'blend_days' => $p['blend_days'] ?? null, 'fundamentals' => $p['fundamentals'] ?? null,
                               'lowcarbon_ceiling' => $p['lowcarbon_ceiling'] ?? null,
                               'capacity' => $p['capacity_assumptions'] ?? null,
                               'lc_profiles' => $p['lc_profiles'] ?? null, 'lc_profiles_start' => $p['lc_profiles_start'] ?? null,
-                              'pestel' => $p['pestel'] ?? null],
-                    'range' => $range, 'skill' => $skill, 'runs' => $runs, 'scenarios' => $scenarios];
+                              'pestel' => $p['pestel'] ?? null, 'data_health' => $p['data_health'] ?? null,
+                              'money' => $p['money'] ?? null, 'horizon_years' => $p['horizon_years'] ?? null,
+                              'long_model' => $p['long_model'] ?? 'monthly', 'hourly' => $p['hourly'] ?? null,
+                              'gas_anchor' => $p['gas_anchor'] ?? null, 'carbon' => $p['carbon'] ?? null,
+                              'demand' => $p['demand'] ?? null, 'weather_forecast' => $p['weather_forecast'] ?? null],
+                    'range' => $range, 'skill' => $skill, 'runs' => $runs, 'scenarios' => $scenarios, 'ledger' => $ledger];
         },
 
         // ONS CPI by month and the money year of the model, for the real / nominal switch (App.money).
@@ -88,7 +100,8 @@ return [
             $to = Http::date('to') ?? gmdate('Y-m-d', strtotime('+2 years'));
             $rows = Db::all('SELECT DATE_FORMAT(f.target_date, "%Y-%m-01") month, AVG(f.p10) p10, AVG(f.p50) p50, AVG(f.p90) p90,
                                     MAX(d.gas_p50) gas_p50, MAX(d.lowcarbon) lowcarbon, MAX(d.wind_gw) wind_gw,
-                                    MAX(d.solar_gw) solar_gw, MAX(d.nuclear_gw) nuclear_gw, MAX(d.pestel_adj) pestel_adj
+                                    MAX(d.solar_gw) solar_gw, MAX(d.nuclear_gw) nuclear_gw, MAX(d.pestel_adj) pestel_adj,
+                                    MAX(d.surplus_share) surplus_share
                              FROM forecast_point f
                              LEFT JOIN forecast_driver d ON d.run_id = f.run_id AND d.scenario = f.scenario
                                   AND d.month = DATE_FORMAT(f.target_date, "%Y-%m-01")

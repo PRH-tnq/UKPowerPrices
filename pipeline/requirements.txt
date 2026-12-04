@@ -12,3 +12,4 @@ xlrd>=2.0            # EIA-860 editions 2000-2010 (.xls)
 dbfread>=2.0         # EIA-860 editions 2001-2003 (.dbf)
 anthropic>=0.40      # news labelling (ukpp news)
 tomli>=2.0; python_version < "3.11"
+pypdf>=4.0            # reads the World Bank Commodity Markets Outlook forecasts PDF

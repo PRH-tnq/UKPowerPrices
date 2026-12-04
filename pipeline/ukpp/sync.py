@@ -239,6 +239,7 @@ def run(cfg, lake, full: bool = False, analysis_dir=None) -> dict:
         stats.update(_sync_news(sink, lake, full))
         stats.update(_sync_outlook(sink, lake, full))
         stats.update(_sync_pestel(sink, lake))
+        stats.update(_sync_ledger(sink, lake, full))
 
         # job log (every job from every run since the last sync)
         from . import runlog
@@ -305,6 +306,24 @@ def _prune_forecasts(cfg, sink, lake) -> dict:
     if not old:
         return {}
     return {"forecast_runs_pruned": sink.delete_in("analysis_run", "id", old)}
+
+
+def _sync_ledger(sink, lake, full: bool) -> dict:
+    """The forecast ledger (forecast/ledger.py): small, so resent whole whenever it was rebuilt."""
+    st = lake.state()
+    path = lake.root / "ledger" / "forecast_ledger.parquet"
+    if not path.exists() or not (full or st.get("ledger_pending")):
+        return {}
+    d = pd.read_parquet(path)
+    out = {}
+    if len(d):
+        cols = ["run_id", "as_of", "scenario", "bucket", "bucket_order", "n", "mae", "bias", "coverage", "mae_naive"]
+        d = d.assign(as_of=pd.to_datetime(d["as_of"]).dt.date)
+        out["forecast_ledger"] = sink.upsert("forecast_ledger", cols, _rows(d, cols), ["run_id", "scenario", "bucket"])
+    st = lake.state()
+    st["ledger_pending"] = False
+    lake.save_state(st)
+    return out
 
 
 def _sync_news(sink, lake, full: bool) -> dict:

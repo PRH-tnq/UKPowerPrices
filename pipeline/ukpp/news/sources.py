@@ -232,3 +232,40 @@ def nyt_backfill(http, cfg, store: NewsStore, start_year: int = 2016, pages: int
         prog_path.write_text(json.dumps({"done": sorted(done)}))
     log.info("news: NYT backfill %d new articles from %d requests", total, requests)
     return total
+
+
+# --------------------------------------------------------------------------- Guardian Open Platform
+GUARDIAN_URL = "https://content.guardianapis.com/search"
+GUARDIAN_QUERY = ('"electricity price" OR "electricity prices" OR "power price" OR "power prices" OR "energy prices" '
+                  'OR "energy bills" OR "gas price" OR "gas prices" OR "wholesale gas" OR Ofgem OR "National Grid" OR NESO '
+                  'OR "wind farm" OR "offshore wind" OR "solar farm" OR "nuclear power" OR "Sizewell" OR "Hinkley" '
+                  'OR LNG OR "North Sea gas" OR "carbon price" OR "price cap" OR "interconnector"')
+GUARDIAN_FROM = "2026-05-01"        # the archive import ends in May 2026; the backfill starts there
+
+
+def fetch_guardian(http, cfg, store: NewsStore) -> tuple[int, object]:
+    """Energy and power stories from the Guardian's Content API (free developer key, [api_keys] guardian).
+    Fetches everything since the newest Guardian article already stored (or GUARDIAN_FROM on the first run), so a
+    missed day or a gap is filled automatically. Returns (articles added, earliest date fetched or None)."""
+    key = cfg.get("api_keys", "guardian", default="")
+    if not key:
+        log.info("news: no Guardian key in config.toml [api_keys] guardian - skipping (free: open-platform.theguardian.com)")
+        return 0, None
+    a = store.articles()
+    g = a[a["origin"] == "guardian"] if len(a) else a
+    since = (pd.to_datetime(g["pub_date"]).max() - pd.Timedelta(days=2)).date() if len(g) else pd.Timestamp(GUARDIAN_FROM).date()
+    rows, page, pages = [], 1, 1
+    while page <= pages and page <= 200:            # 50 a page; the developer key allows 500 calls a day
+        js = http.get(GUARDIAN_URL, params={"q": GUARDIAN_QUERY, "from-date": since.isoformat(), "page-size": 50,
+                                            "page": page, "order-by": "oldest", "show-fields": "trailText"},
+                     headers={"api-key": key}, timeout=60)     # in a header, so the key never appears in a logged URL
+        r = js.get("response", {})
+        pages = int(r.get("pages", 0) or 0)
+        for it in r.get("results", []):
+            rows.append({"pub_date": it.get("webPublicationDate"), "title": it.get("webTitle"), "url": it.get("webUrl"),
+                         "description": _strip_html((it.get("fields") or {}).get("trailText", ""))[:600],
+                         "source": "The Guardian", "query": "guardian api", "origin": "guardian"})
+        page += 1
+    n = store.add_articles(pd.DataFrame(rows))
+    log.info("news: Guardian %d new articles since %s (%d fetched)", n, since, len(rows))
+    return n, (since if n else None)

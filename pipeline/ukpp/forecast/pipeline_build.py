@@ -29,8 +29,9 @@ import pandas as pd
 
 from ..runlog import log
 
-GROUPS = {"wind": ["wind_onshore", "wind_offshore"], "solar": ["solar_pv"], "nuclear": ["nuclear"]}
-DEFAULT_LAG_YEARS = {"wind_onshore": 2.5, "wind_offshore": 4.0, "solar_pv": 1.5, "nuclear": 8.0}
+GROUPS = {"wind": ["wind_onshore", "wind_offshore"], "solar": ["solar_pv"], "nuclear": ["nuclear"],
+          "storage": ["battery"]}           # batteries: used by the hourly model (forecast/hourly.py) only
+DEFAULT_LAG_YEARS = {"wind_onshore": 2.5, "wind_offshore": 4.0, "solar_pv": 1.5, "nuclear": 8.0, "battery": 1.5}
 # when a project's expected date has already passed, its capacity is spread over this many months
 # (under construction, consented, awaiting decision); offshore wind and nuclear take longer to finish
 SPREAD_MONTHS = {"wind_offshore": (30, 60, 72), "nuclear": (36, 96, 120)}
@@ -237,3 +238,26 @@ def capacity_paths(lake, months: pd.DatetimeIndex, build_factor: float = 1.0) ->
     log.info("forecast: capacity paths (MW, %s -> %s): %s", months[0].date(), months[-1].date(),
              "; ".join(f"{g} {df[g].iloc[0]:,.0f} -> {df[g].iloc[-1]:,.0f}" for g in df))
     return df, notes
+
+
+def small_solar_path(lake, months: pd.DatetimeIndex, build_factor: float = 1.0) -> tuple[pd.Series, dict]:
+    """Rooftop and other small solar that REPD does not list: DESNZ's total capacity minus REPD's operating
+    capacity, carried forward from its latest value at its trend over the last 24 months (never negative).
+    Zero when the DESNZ series (fetchers/desnz.py) is not in the lake yet."""
+    d = lake.read_daily(codes=["UK.DESNZ.SOLAR.CAP", "CAP.OPER.SOLAR.GBR"])
+    if d.empty or "UK.DESNZ.SOLAR.CAP" not in set(d["series_code"]):
+        return pd.Series(0.0, index=months), {"included": False, "note": "no DESNZ solar data yet"}
+    w = d.pivot_table(index="obs_date", columns="series_code", values="value")
+    w.index = pd.to_datetime(w.index)
+    w = w.reindex(pd.date_range(w.index.min(), w.index.max(), freq="D")).ffill().resample("MS").last()
+    small = (w["UK.DESNZ.SOLAR.CAP"] - w.get("CAP.OPER.SOLAR.GBR", 0.0)).dropna()
+    small = small[small.index <= w["UK.DESNZ.SOLAR.CAP"].dropna().index.max()].clip(lower=0)
+    if small.empty:
+        return pd.Series(0.0, index=months), {"included": False, "note": "DESNZ and REPD do not overlap"}
+    recent = small[small.index >= small.index.max() - pd.DateOffset(months=24)]
+    slope = float(np.polyfit(np.arange(len(recent)), recent.values, 1)[0]) if len(recent) >= 6 else 0.0
+    slope = max(slope, 0.0) * build_factor
+    k = ((months.year - small.index.max().year) * 12 + (months.month - small.index.max().month)).values
+    path = pd.Series(float(small.iloc[-1]) + slope * np.clip(k, 0, None), index=months)
+    return path, {"included": True, "small_mw_now": round(float(small.iloc[-1])), "growth_mw_per_year": round(slope * 12),
+                  "as_of": str(small.index.max().date())}

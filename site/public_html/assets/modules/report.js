@@ -132,7 +132,7 @@ App.register({
         + (Number.isFinite(yearAgo) ? `, against ${gbp(yearAgo)} a year earlier (${pct(last30 / yearAgo - 1)}).` : ".")
         + (topPestel ? ` The news flow is dominated by "${topPestel.name}" (${n0(topPestel.n_articles)} articles in the last ${pestel.run.meta?.window_days || 400} days), which runs through gas: gas-fired plant sets the GB price in most hours.` : "")),
       p(`The central forecast averages ${gbp(h1.p50)}/MWh over the next 12 months (${pct(chg)} on the last price), ${gbp(HZ[2].p50)} in year 3, ${gbp(h5.p50)} in year 5 and ${gbp(h10.p50)} in year 10. `
-        + `The path is set mainly by gas, which the model expects to move from about ${gbp(gas1)} to ${gbp(gasL)}/MWh(th) as it mean-reverts, and by the low-carbon share of generation rising from about ${n0(100 * lc1)}% to ${n0(100 * lc10)}% as wind, solar and new nuclear are built.`),
+        + `The path is set mainly by gas, which the model expects to move from about ${gbp(gas1)} to ${gbp(gasL)}/MWh(th)${(P.gas_anchor || {}).months ? " (following the forward curve, then reverting)" : " as it mean-reverts"}, and by the low-carbon share of generation rising from about ${n0(100 * lc1)}% to ${n0(100 * lc10)}% as wind, solar and new nuclear are built.`),
       p(pestel ? `PESTEL factors outside the quantitative model add ${sgn(pestelAdj(y1))}/MWh in ${y1} and ${sgn(pestelAdj(Math.min(y1 + 4, ...pestel.totals.map((r) => +r.year))))} by ${y1 + 4} (Section 7). ` : "",
         synStatus ? `Against other forecasters: ${synStatus}` : ""),
       p(`Uncertainty is wide: the 10–90% range for the next 12 months is ${gbp(h1.p10)}–${gbp(h1.p90)}/MWh and in year 10 ${gbp(h10.p10)}–${gbp(h10.p90)}. Gas prices are the main source; the low- and high-gas scenarios give ${gbp(h5.low)} and ${gbp(h5.high)} in year 5.`),
@@ -176,11 +176,17 @@ App.register({
       h("h3", {}, "Short term (1–45 days)"),
       p("A separate ridge regression for each horizon (1, 2, 3, 5, 7, 10, 14, 21, 30, 45, 60 and 90 days) predicts the change in price from recent prices, gas, wind, demand, interconnector flows, nuclear output, European prices, gas storage, Brent, sterling and news features, plus the target day's weekday, season and holidays. The models are refitted every quarter on an expanding window. The uncertainty band comes from each model's own out-of-sample errors over the last three years, scaled to recent volatility."),
       h("h3", {}, "Long term (beyond 90 days)"),
-      p(`A monthly model explains the price by gas, the low-carbon share of generation and their interaction, with a seasonal cycle: `,
-        h("span", { class: "rmath" }, "price = a + b·gas + c·low-carbon + d·gas·low-carbon + season"),
-        `. Fitted on ${fu.n || "–"} months (${(fu.sample || []).join(" to ")}), it explains ${n0(100 * (fu.r2 || 0), 0)}% of the variation in monthly prices. With today's low-carbon share, each £1 on gas moves power by about £${n0((prm.gas || 0) + (prm.gas_x_lc || 0) * lc1, 1)}.`),
-      p(`Gas follows a mean-reverting process fitted to history (monthly persistence ${n0(fu.phi_g, 2)}), drifting from today's level towards a long-run ${gbp(fu.gas_long_run)}/MWh(th). Two thousand simulations combine gas shocks, uncertainty in the fitted coefficients and the model's leftover error (persistence ${n0(fu.phi_e, 2)}, s.d. ${gbp(fu.sd_e, 1)}); the 10th, 50th and 90th percentiles form the band. Between 45 and 90 days the forecast blends linearly from the short-term to the long-term model.`),
-      p(`The low-carbon share comes from installed capacity, which follows the project pipeline: the share of consented capacity historically built, the time from consent to operation by project size, and a cap of 1.5 times the largest year of additions on record. Demand grows ${n0(100 * (P.demand_growth || 0.01), 1)}% a year. The share is held at most ${n0(100 * (P.lowcarbon_ceiling || 0.8), 0)}%, above which the model would be extrapolating.`),
+      ...(P.long_model === "hourly" ? [
+        p(`An hourly model sets the price half-hour by half-hour from residual demand R (demand less wind, solar and nuclear output): `,
+          h("span", { class: "rmath" }, `price = a(R) + b(R)·${fu.carbon ? "(gas + carbon)" : "gas"}`),
+          `, with a and b piecewise-linear in R. Fitted on ${fmt.big((P.hourly || {}).n_halfhours || 0)} half-hours (${((P.hourly || {}).sample || []).join(" to ")}), it explains ${n0(100 * ((P.hourly || {}).r2_halfhour || 0), 0)}% of half-hourly and ${n0(100 * ((P.hourly || {}).r2_month || 0), 0)}% of monthly price variation. Future months re-use the last three years' half-hourly demand and weather patterns at future capacities; new batteries shift demand within each day. Unlike a monthly regression it needs no cap on the low-carbon share: more wind and solar simply create more surplus half-hours.`)] : [
+        p(`A monthly model explains the price by ${fu.carbon ? "the fuel cost (gas plus carbon)" : "gas"}, the low-carbon share of generation and their interaction, with a seasonal cycle: `,
+          h("span", { class: "rmath" }, "price = a + b·fuel + c·low-carbon + d·fuel·low-carbon + season"),
+          `. Fitted on ${fu.n || "–"} months (${(fu.sample || []).join(" to ")}), it explains ${n0(100 * (fu.r2 || 0), 0)}% of the variation in monthly prices. With today's low-carbon share, each £1 on gas moves power by about £${n0((prm.gas || 0) + (prm.gas_x_lc || 0) * lc1, 1)}. The low-carbon share is held at most ${n0(100 * (P.lowcarbon_ceiling || 0.8), 0)}%, above which this model would be extrapolating.`)]),
+      p(`Gas ${(P.gas_anchor || {}).months ? `follows ${(P.gas_anchor || {}).source} for ${(P.gas_anchor || {}).months} months, then` : ""} reverts at the speed seen since ${((fu.gas_history || [])[0] || "2005").slice(0, 4)} (monthly persistence ${n0(fu.phi_g, 2)}) towards ${gbp(fu.gas_long_run)}/MWh(th), the real average of the last ${fu.gas_level_years || 10} years. `
+        + ((P.carbon || {}).included ? `Carbon (UK ETS + Carbon Price Support) adds about £${n0((P.carbon || {}).gbp_per_t || (P.carbon || {}).gbp_per_t_now, 0)}/tCO2 to gas plants' costs. ` : "")
+        + `Two thousand simulations combine gas shocks${P.long_model === "hourly" ? ", weather years" : ", uncertainty in the fitted coefficients"} and the model's leftover error; the 10th, 50th and 90th percentiles form the band. Between 45 and 90 days the forecast blends linearly from the short-term to the long-term model.`),
+      p(`Installed capacity follows the project pipeline: the share of consented capacity historically built, the time from consent to operation by project size, and a cap of 1.5 times the largest year of additions on record; rooftop solar grows at its recent pace (DESNZ). Demand ${(P.demand || {}).index_end ? `follows ${(P.demand || {}).source}, ${n0(100 * ((P.demand || {}).index_end - 1), 0)}% higher by the horizon` : `grows ${n0(100 * (P.demand_growth || 0.01), 1)}% a year`}.`),
       h("h3", {}, "PESTEL adjustment"),
       p("Each update links recent energy news to Political, Economic, Social, Technological, Environmental and Legal factors, weights each factor by how loudly it features, and gives each category a number of factors in proportion to its share of the news. Claude scores each chosen factor's effect as a change from the quantitative model, which already covers gas, the build-out and demand. The weighted sum is added to the long-term model from day 45 (fully from day 90), capped at 35% of the price; risk factors widen the band instead."),
       h("h3", {}, "Scenarios and other forecasts"),
@@ -191,11 +197,14 @@ App.register({
         ["Gas persistence (monthly), shock s.d.", `${n0(fu.phi_g, 3)}, ${n0(fu.sd_g, 3)} (log)`],
         ["Residual persistence, s.d.", `${n0(fu.phi_e, 2)}, ${gbp(fu.sd_e, 1)}/MWh`],
         ["Blend short → long term", `${(P.blend_days || [45, 90]).join("–")} days`],
-        ["Demand growth", `${n0(100 * (P.demand_growth || 0), 1)}% a year`],
+        ["Long-term model in use", P.long_model === "hourly" ? "hourly residual-demand model" : "monthly regression"],
+        ["Demand", (P.demand || {}).source || `${n0(100 * (P.demand_growth || 0), 1)}% a year`],
+        ["Gas path anchor", (P.gas_anchor || {}).source || "none"],
         ["PESTEL in forecast", P.pestel && P.pestel.included ? `yes (run of ${P.pestel.as_of})` : "no"]].map((r) => [r[0], r[1]])))));
 
     // ------------------------------------------------------------------ 4 statistics and accuracy
-    const sk = d.forecast.skill.map((r) => ({ ...r, h: +r.horizon_days, skill: +r.skill, cov: +r.coverage80 }));
+    const sk = d.forecast.skill.filter((r) => r.model === "short" || r.model === "long")
+      .map((r) => ({ ...r, h: +r.horizon_days, skill: +r.skill, cov: +r.coverage80 }));
     const sks = sk.filter((r) => r.model === "short"), skl = sk.filter((r) => r.model === "long");
     const gc = d.drivers.granger_counts || {};
     paper.append(section("Statistical tests and model accuracy",
@@ -330,7 +339,7 @@ App.register({
       h("h3", {}, "Risks and limitations"),
       h("ul", { class: "rlist" },
         h("li", {}, "Gas is the dominant uncertainty. A renewed supply shock (the Strait of Hormuz, LNG outages, a cold winter in Europe) would put prices towards the top of the range; a faster LNG surplus towards the bottom."),
-        h("li", {}, "The long-term model assumes gas returns towards its historical average and the pipeline is built at historical rates; neither is guaranteed."),
+        h("li", {}, "Beyond the forward curve the long-term model assumes gas returns towards its recent real average, and the pipeline is built at historical rates; neither is guaranteed."),
         h("li", {}, "PESTEL scores are informed judgement from the news, not fitted estimates, and cannot be back-tested. The model-only figures show the forecast without them."),
         h("li", {}, "Carbon prices, forward curves and policy changes not in the project database are not modelled directly."))));
 

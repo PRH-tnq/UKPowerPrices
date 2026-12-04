@@ -106,6 +106,14 @@ SOURCES = [
     dict(id=31, code="OUTLOOK", name="Third-party price outlooks and PESTEL factors", publisher="Aurora, Cornwall Insight, Bloomberg, own PESTEL model",
          url=None, licence="licensed to the client: do not redistribute", attribution=None, access_kind="manual",
          notes="Imported from local files by `ukpp outlook`; never committed to git"),
+    dict(id=32, code="DESNZ", name="DESNZ solar photovoltaics deployment (Energy Trends 6.3)",
+         publisher="Department for Energy Security and Net Zero",
+         url="https://www.gov.uk/government/statistics/solar-photovoltaics-deployment", licence="OGL v3",
+         attribution="Source: Department for Energy Security and Net Zero", access_kind="api"),
+    dict(id=33, code="NESO_FES", name="NESO Future Energy Scenarios: electricity demand (ED1)",
+         publisher="National Energy System Operator", url="https://www.neso.energy/publications/future-energy-scenarios-fes",
+         licence="NESO Open Data Licence", attribution="Supported by National Energy SO Open Data", access_kind="api",
+         notes="Projections by pathway; stored as a table, not a series"),
     dict(id=90, code="DERIVED", name="Derived by UKPP pipeline", publisher="UKPP", url=None,
          licence="derived", attribution=None, access_kind="derived"),
     dict(id=91, code="PAID_1", name="Commercial project feed (reserved)", publisher="TBC", url=None,
@@ -201,6 +209,9 @@ def _static():
     m = dict(native_freq="M", fill_method="ffill")
     define_series("UK.CPI.D7BT", "UK consumer prices index (CPI, 2015=100)", "macro", "index", "ONS", region_code="GBR", **m,
                   description="ONS series D7BT, monthly. Used to put price forecasts made in different years' money on one basis.")
+    define_series("UK.DESNZ.SOLAR.CAP", "UK solar PV capacity, all sizes (DESNZ)", "capacity_gb", "MW", "DESNZ",
+                  region_code="GBR", **m,
+                  description="Cumulative installed solar PV capacity including rooftops (Energy Trends 6.3), monthly.")
     P = "WB_PINK"
     define_series("GAS.EUROPE.IMF", "European natural gas (World Bank Pink Sheet, monthly)", "gas_price", "USD/MMBtu", P, region_code="EUROPE", **m)
     define_series("GAS.JAPAN_LNG.IMF", "Japan LNG (World Bank Pink Sheet, monthly)", "gas_price", "USD/MMBtu", P, region_code="JPN", **m)

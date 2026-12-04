@@ -100,8 +100,12 @@ For each year from next year (or this year, before July) to the end of UKPP's fo
 
 - **UKPP diverges** when its central differs from the **median of the other models** by more than 20%
   (`divergence_threshold`). At least two other models are needed.
-- **The synthesis** is the plain average of the included models' centrals. The range is their lowest and highest
-  central. Weights can be set in config (`[outlook.weights]`).
+- **The synthesis** is the weighted average of the included models' centrals. An edition's weight halves every
+  6 months of age (`age_half_life_months`); editions over 12 months old (`max_age_months`) leave the average but stay
+  on the page. Config weights (`[outlook.weights]`) multiply the age weights. The range is the lowest and highest
+  central.
+- Gas and carbon paths (providers named NBP, gas or carbon: forward curves, Aurora's and Cornwall Insight's
+  assumptions, the World Bank CSV) are not compared here: the forecast uses them for its gas and carbon paths.
 - The page lets you tick models in and out. The table, the chart and the divergence test update at once, by the
   same rule as the pipeline.
 - Editions older than 6 months (`stale_months`) are flagged. Their near-term years were made before recent price

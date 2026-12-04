@@ -43,6 +43,16 @@ return [
     'icon' => 'home',
     'script' => 'overview.js',
     'api' => [
+        // Things to do (World Bank outlook due, stale editions, missing keys): worked out at each Update
+        'reminders' => static function (): array {
+            try {
+                $v = Db::val("SELECT v FROM outlook_meta WHERE k = 'latest'");
+            } catch (\Throwable $e) {
+                return [];
+            }
+            $m = $v ? json_decode((string)$v, true) : null;
+            return array_values(($m['reminders'] ?? []) ?: []);
+        },
         'kpis' => static function () use ($kpi): array {
             $codes = ['UK.POWER.MID.BASE', 'UK.POWER.MID.PEAK', 'UK.GAS.SAP', 'OIL.BRENT', 'UK.WX.WINDPOWER',
                       'UK.GEN.SHARE.WIND', 'EU.CARBON.EUA', 'UK.CARBON.UKA', 'UK.POWER.SPARK.CLEAN'];

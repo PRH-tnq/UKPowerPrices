@@ -10,6 +10,7 @@ App.register({
     view.append(
       h("div", { class: "page-actions" }, App.refreshButton(),
         h("a", { class: "btn small", href: "#/report", title: "A printable report: market, models, statistics, drivers, projects, PESTEL and the 1-10 year forecast" }, "Produce report")),
+      App.remindersBox(),
       kpiRow,
       h("div", { class: "grid cols-main-side" },
         h("div", { class: "panel" },

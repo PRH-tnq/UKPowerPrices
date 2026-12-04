@@ -234,13 +234,49 @@ def fuelhh_to_daily(rows: list[dict]) -> pd.DataFrame:
     return res.dropna(subset=["value"])
 
 
-def fetch_fuelhh(http, lake, start: date, end: date) -> int:
+HH_FUELS = {"WIND": "UK.GEN.WIND.HH", "NUCLEAR": "UK.GEN.NUCLEAR.HH"}
+HH_FROM = date(2018, 1, 1)
+
+
+def fuelhh_to_hh(rows: list[dict]) -> dict[str, pd.DataFrame]:
+    """Half-hourly transmission wind and nuclear output (MW) for the long-term hourly model."""
+    if not rows:
+        return {}
+    df = pd.DataFrame(rows)
+    if "fuelType" not in df:
+        flat = []
+        for r in rows:
+            for item in r.get("data", []):
+                flat.append({"settlementDate": r.get("settlementDate"), "settlementPeriod": r.get("settlementPeriod"),
+                             "fuelType": item.get("psrType") or item.get("fuelType"),
+                             "generation": item.get("quantity") or item.get("generation")})
+        df = pd.DataFrame(flat)
+    if df.empty or "settlementPeriod" not in df:
+        return {}
+    df["generation"] = pd.to_numeric(df["generation"], errors="coerce")
+    df = df.drop_duplicates(["settlementDate", "settlementPeriod", "fuelType"], keep="last")
+    out = {}
+    for fuel, code in HH_FUELS.items():
+        f = df[df["fuelType"].astype(str).str.upper() == fuel]
+        if len(f):
+            out[code] = pd.DataFrame({"settlement_date": pd.to_datetime(f["settlementDate"]).dt.normalize(),
+                                      "settlement_period": pd.to_numeric(f["settlementPeriod"]).astype(int),
+                                      "value": f["generation"].values}).dropna()
+    return out
+
+
+def fetch_fuelhh(http, lake, start: date, end: date, force_since: date | None = None) -> int:
+    """Daily generation by fuel (and half-hourly wind / nuclear from HH_FROM). `force_since` re-fetches from that
+    date (`ukpp backfill-hh`), e.g. to build the half-hourly history once."""
     last = lake.last_date("UK.GEN.TOTAL")
-    since = max(start, last - timedelta(days=3)) if last else start
+    since = force_since or (max(start, last - timedelta(days=3)) if last else start)
     total = 0
     for a, b in _daterange_chunks(since, end, CHUNK_DAYS):
         rows = _try(http, lake, "FUELHH", FUELHH_CANDIDATES, a, b)
         total += lake.write_daily(fuelhh_to_daily(rows))
+        if b >= HH_FROM:
+            for code, hh in fuelhh_to_hh(rows).items():
+                lake.write_hh(code, hh)
     return total
 
 

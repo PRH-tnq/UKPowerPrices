@@ -63,7 +63,12 @@ def data_health(lake, t0: pd.Timestamp, max_age_days: int = 7) -> dict:
     d = lake.read_daily(codes=codes)
     last = pd.to_datetime(d["obs_date"]).groupby(d["series_code"]).max() if len(d) else pd.Series(dtype="datetime64[ns]")
     missing = [c for c in codes if c not in last.index]
-    stale = {c: int((t0 - last[c]).days) for c in last.index if (t0 - last[c]).days > max_age_days}
+    from ..analysis.timing import DAILY_DELAY_DAYS
+    from .. import registry
+    def allowed(c):                     # a source published in arrears is not stale until past its usual delay
+        sd = registry.get(c)
+        return max_age_days + (DAILY_DELAY_DAYS.get(sd.source, 0) if sd else 0)
+    stale = {c: int((t0 - last[c]).days) for c in last.index if (t0 - last[c]).days > allowed(c)}
     return {"missing": missing, "stale_days": dict(sorted(stale.items(), key=lambda x: -x[1])), "max_age_days": max_age_days}
 
 
@@ -84,16 +89,19 @@ def run(cfg, lake, end: date | None = None, demand_growth: float | None = None) 
 
     health = data_health(lake, t0)
 
-    # ---- short-term
-    oos, _ = S.walk_forward(panel)
+    # ---- short-term (with weather forecasts for the target day, up to 7 days ahead, when archived ones exist)
+    from ..fetchers import openmeteo_fc as WF
+    wx_hist, wx_live, wx_info = S.weather_fc(panel, WF.read_leads(lake), WF.read_issued(lake))
+    oos, _ = S.walk_forward(panel, wx=wx_hist)
     sk_short = S.skill_table(oos)
-    now = S.forecast_now(panel, oos)
+    now = S.forecast_now(panel, oos, wx=wx_hist, wx_live=wx_live)
     hs = now["h"].values
     short_q = {q: np.interp(np.minimum(h, hs.max()), hs, now[q].values) for q in ("p10", "p50", "p90")}
 
     # ---- long-term
     mdf = F.monthly_inputs(lake, real_year=t0.year)     # real GBP of the forecast year, like the output
-    model = F.fit(mdf)
+    model = F.fit(mdf, str(cfg.get("forecast", "gas_history_from", default=F.GAS_HISTORY_FROM)),
+                  int(cfg.get("forecast", "gas_level_years", default=F.GAS_LEVEL_YEARS)))
     bt = F.backtest(mdf)
     months = pd.date_range(t0.to_period("M").to_timestamp(), end.to_period("M").to_timestamp(), freq="MS")
     wk = _weekday_factor(panel)
@@ -109,14 +117,69 @@ def run(cfg, lake, end: date | None = None, demand_growth: float | None = None) 
                 s = pd.Series(tot[col].values, index=mid)
                 return s.reindex(s.index.union(months)).interpolate(method="time").ffill().bfill().reindex(months)
             pe_adj, pe_up, pe_dn = monthly("adj"), monthly("band_up"), monthly("band_down")
+    # demand: NESO FES pathway (median of pathways by default) instead of flat growth, when the table is in the lake
+    from ..fetchers import fes
+    dem_idx, dem_note = fes.demand_index(lake, months, str(cfg.get("forecast", "demand_pathway", default="median")))
     scenarios = dict(F.SCENARIOS)
     scenarios["model_only"] = dict(F.SCENARIOS["central"], pestel=False)
-    points, drivers, cap_notes = [], [], {}
+
+    def caps_lc(build):
+        caps, notes = PB.capacity_paths(lake, months, build)
+        small, small_note = PB.small_solar_path(lake, months, build)
+        caps["solar"] = caps["solar"] + small.values
+        notes["solar_small_scale"] = small_note
+        return caps, notes, F.lowcarbon_path(mdf, caps, months, g, dem_idx)
+
+    # market anchors: carbon path, and the gas forward curve (or the gas implied by power forwards)
+    from . import anchors as A
+    carbon, carbon_note = A.carbon_path(cfg, model, months, lake, t0, t0.year)
+    central_caps = caps_lc(1.0)
+    fwd, fwd_note = A.gas_forward(lake, cfg, model, months, central_caps[2], carbon, t0, t0.year)
+
+    # the hourly model (forecast/hourly.py) when the half-hourly history is in the lake and it tests no worse
+    from . import hourly as H
+    long_model, hm, prof, bt_h, hourly_note = "monthly", None, None, pd.DataFrame(), {}
+    choice = str(cfg.get("forecast", "long_model", default="auto")).lower()
+    if choice in ("auto", "hourly"):
+        hh = H.dataset(lake, t0.year, mdf)
+        if hh is None:
+            hourly_note = {"used": False, "note": "no half-hourly history yet (run `ukpp backfill-hh` once)"}
+        else:
+            hm, prof = H.fit(hh), H.profiles(hh)
+            bt_h = H.backtest(hh, mdf)
+            better = (len(bt_h) and all(h_ in bt_h.index for h_ in (12, 24))
+                      and bt_h.loc[[12, 24], "mae_hourly"].mean() <= bt_h.loc[[12, 24], "mae_monthly"].mean())
+            long_model = "hourly" if (choice == "hourly" or better) else "monthly"
+            # batteries installed in each weather year (their effect is already in that year's prices)
+            bd = lake.read_daily(codes=["CAP.OPER.STORAGE_BATT.GBR"])
+            bs = pd.Series(bd["value"].values, index=pd.to_datetime(bd["obs_date"])).sort_index() if len(bd) else pd.Series(dtype=float)
+            bat_then = {y: float(bs[bs.index <= pd.Timestamp(y, 12, 31)].iloc[-1]) / 1000 if (bs.index <= pd.Timestamp(y, 12, 31)).any() else 0.0
+                        for y in {k[0] for k in prof}}
+            hourly_note = {"used": long_model == "hourly", "choice": choice, "r2_halfhour": round(hm["r2_halfhour"], 3),
+                           "r2_month": round(hm["r2_month"], 3), "n_halfhours": hm["n"], "sample": hm["sample"],
+                           "carbon": hm["carbon"], "curve": H.curve(hm).to_dict("records"),
+                           "band_scale": round(bt_h.attrs.get("band_scale", 1.0), 3) if len(bt_h) else None,
+                           "backtest": bt_h.round(3).reset_index().to_dict("records") if len(bt_h) else []}
+    points, drivers, cap_notes, built = [], [], {}, {1.0: central_caps}
     for name, sc in scenarios.items():
-        caps, notes = PB.capacity_paths(lake, months, sc["build"])
+        if sc["build"] not in built:
+            built[sc["build"]] = caps_lc(sc["build"])
+        caps, notes, lc = built[sc["build"]]
         cap_notes[name] = notes
-        lc = F.lowcarbon_path(mdf, caps, months, g)
-        sims, gas = F.simulate(model, months, lc, gas_anchor=sc["gas_anchor"])
+        # gas path: the forecasters' own Low / High cases when they set the anchor, else the scenario multiplier
+        g_fwd, g_mult = (fwd or {}).get("central"), sc["gas_anchor"]
+        if fwd and sc["gas_anchor"] != 1.0:
+            alt = fwd.get("low" if sc["gas_anchor"] < 1 else "high")
+            if alt is not None:
+                g_fwd, g_mult = alt, 1.0
+        sims, gas = F.simulate(model, months, lc, gas_anchor=g_mult, forward=g_fwd, carbon_path=carbon)
+        surplus = pd.Series(np.nan, index=months)
+        if long_model == "hourly":
+            terms = H.month_terms(hm, prof, months, caps, dem_idx,
+                                  (caps["storage"] / 1000) if "storage" in caps else None, bat_then)
+            cpath = (carbon.reindex(months).values if (carbon is not None and hm["carbon"]) else 0.0)
+            sims = H.widen(H.simulate(hm, terms, months, gas + cpath), bt_h.attrs.get("band_scale", 1.0))
+            surplus = H.surplus_share(terms)
         mq = {q: pd.Series(np.percentile(sims, p, axis=0), index=months) for q, p in (("p10", 10), ("p50", 50), ("p90", 90))}
         use_pe = sc.get("pestel", True) and bool(pe_meta)
         adj = (pe_adj.clip(-0.35 * mq["p50"], 0.35 * mq["p50"]) if use_pe else pe_adj * 0)
@@ -127,7 +190,9 @@ def run(cfg, lake, end: date | None = None, demand_growth: float | None = None) 
                                      "gas_p10": np.percentile(gas, 10, axis=0), "gas_p50": np.percentile(gas, 50, axis=0),
                                      "gas_p90": np.percentile(gas, 90, axis=0), "lowcarbon": lc.values,
                                      "wind_gw": caps["wind"].values / 1000, "solar_gw": caps["solar"].values / 1000,
-                                     "nuclear_gw": caps["nuclear"].values / 1000}))
+                                     "nuclear_gw": caps["nuclear"].values / 1000,
+                                     "storage_gw": (caps["storage"].values / 1000) if "storage" in caps else np.nan,
+                                     "surplus_share": surplus.reindex(months).values}))
         month_of = days.to_period("M").to_timestamp()
         fac = wk.reindex(days.dayofweek).values
         long_q = {q: mq[q].reindex(month_of).values * fac for q in mq}
@@ -153,10 +218,21 @@ def run(cfg, lake, end: date | None = None, demand_growth: float | None = None) 
         fp[q] = fp[q].round(2)
     fp[["run_id", "scenario", "target_date", "horizon_days", "p10", "p50", "p90", "w_short"]].to_parquet(
         out_dir / "forecast_point.parquet", index=False)
-    sk = pd.concat([sk_short.reset_index().rename(columns={"h": "horizon_days"}).assign(model="short"),
-                    bt.reset_index().rename(columns={"h": "horizon_days"}).assign(
-                        model="long", horizon_days=lambda x: (x["horizon_days"] * 30.4).round().astype(int))
-                    if len(bt) else pd.DataFrame()], ignore_index=True).assign(run_id=rid)
+    # long-term rows: the model in use is "long"; the other one is kept for comparison ("long_monthly" / "long_hourly")
+    long_rows = []
+    if len(bt):
+        long_rows.append(bt.reset_index().rename(columns={"h": "horizon_days"}).assign(
+            model="long" if long_model == "monthly" else "long_monthly"))
+    if len(bt_h):
+        b2 = bt_h.reset_index().drop(columns=["coverage80_hourly"]).rename(
+            columns={"h": "horizon_days", "mae_hourly": "mae", "coverage80_calibrated": "coverage80"})
+        b2["skill"] = 1 - b2["mae"] / b2["mae_naive"]
+        long_rows.append(b2[["horizon_days", "n", "mae", "mae_naive", "skill", "coverage80"]].assign(
+            model="long" if long_model == "hourly" else "long_hourly"))
+    for r_ in long_rows:
+        r_["horizon_days"] = (r_["horizon_days"] * 30.4).round().astype(int)
+    sk = pd.concat([sk_short.reset_index().rename(columns={"h": "horizon_days"}).assign(model="short")] + long_rows,
+                   ignore_index=True).assign(run_id=rid)
     sk[["run_id", "model", "horizon_days", "n", "mae", "mae_naive", "skill", "coverage80"]].round(4).to_parquet(
         out_dir / "forecast_skill.parquet", index=False)
     dr = pd.concat(drivers, ignore_index=True).assign(run_id=rid).round(4)
@@ -175,7 +251,9 @@ def run(cfg, lake, end: date | None = None, demand_growth: float | None = None) 
                f"+7d {at(7)}, +30d {at(30)}, +1y {at(365)}. Annual central averages: "
                + ", ".join(f"{k} {v:.0f}" for k, v in yearly.head(6).items())
                + f". Short-term skill vs no-change: 7d {s7:+.0%}, 30d {s30:+.0%}. Long model R2 {model['r2']:.2f} on "
-               f"{model['n']} months; gas long-run level {model['gas_long_run']:.0f} GBP/MWh(th), real {t0.year} money.")
+               f"{model['n']} months; gas long-run level {model['gas_long_run']:.0f} GBP/MWh(th), real {t0.year} money. "
+               f"Long-term model: {long_model}" + (f" (half-hourly fit R2 {hm['r2_halfhour']:.2f})" if long_model == "hourly" else "")
+               + f"; gas path: {fwd_note.get('source')}.")
     if health["missing"] or health["stale_days"]:
         parts = []
         if health["stale_days"]:
@@ -183,12 +261,16 @@ def run(cfg, lake, end: date | None = None, demand_growth: float | None = None) 
         if health["missing"]:
             parts.append("no data: " + ", ".join(health["missing"]))
         summary += " Short-term inputs " + "; ".join(parts) + " - the model uses their average instead."
-    params = {"method": "hybrid v1.1: direct ridge 1-90d + monthly fundamentals (real terms) with simulated gas and capacity pipeline",
+    params = {"method": ("hybrid v2: direct ridge 1-90d (weather forecasts) + " + ("hourly residual-demand model" if long_model == "hourly" else "monthly fundamentals")
+                         + " (real terms) with market-anchored gas, carbon, capacity pipeline and FES demand"),
               "blend_days": BLEND, "demand_growth": g, "end": str(end.date()), "as_of": str(t0.date()),
-              "horizon_years": years, "money": f"real:{t0.year}", "data_health": health,
+              "horizon_years": years, "money": f"real:{t0.year}", "data_health": health, "weather_forecast": wx_info,
+              "gas_anchor": fwd_note, "carbon": carbon_note, "long_model": long_model, "hourly": hourly_note,
+              "demand": {"source": dem_note, "index_end": None if dem_idx is None else round(float(dem_idx.iloc[-1]), 3)},
               "fundamentals": {k: (v.round(4).to_dict() if hasattr(v, "round") and hasattr(v, "to_dict") else v)
                                for k, v in model.items() if k in ("params", "r2", "n", "phi_e", "sd_e", "phi_g", "sd_g",
-                                                                  "gas_long_run", "last_gas", "sample")},
+                                                                  "gas_long_run", "last_gas", "sample", "gas_history",
+                                                                  "gas_level_years", "carbon", "last_carbon_th")},
               "lowcarbon_ceiling": F.lowcarbon_cap(mdf), "scenarios": F.SCENARIOS,
               # per-calendar-month output per MW (wind/solar/nuclear, capacity in MW) and demand, plus the month the
               # demand growth counts from: lets the portal explain each month's bump

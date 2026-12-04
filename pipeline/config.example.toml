@@ -23,6 +23,9 @@ eia = ""
 entsoe = ""
 # Optional, free. European gas storage (EU, Germany, Netherlands, GB): register at https://agsi.gie.eu
 gie = ""
+# Optional, free. A steady energy news feed (Guardian Open Platform developer key):
+# https://open-platform.theguardian.com/access/
+guardian = ""
 # News labelling with Claude (ukpp news). Leave empty to use ANTHROPIC_API_KEY from OilForecast's .env.
 anthropic = ""
 # NYT Article Search, for the news backfill. Leave empty to use NYT_API_KEY from OilForecast's .env.
@@ -36,7 +39,14 @@ label_model = "claude-haiku-4-5"
 
 [forecast]
 horizon_years = 10            # the forecast looks this many years ahead of the last price (moves with each run)
-demand_growth = 0.01         # electricity demand growth per year in the long-term model
+demand_growth = 0.01         # used only when no NESO FES table is in the lake
+demand_pathway = "median"    # NESO FES pathway for demand ("median" of the pathways, or a pathway name)
+long_model = "auto"          # "auto": hourly residual-demand model if it backtests no worse at 12-24 months; "hourly"; "monthly"
+gas_anchor = true            # follow gas forwards (or the gas implied by power forwards) while they are current
+forward_max_age_days = 45    # forwards older than this are ignored
+gas_history_from = "2005-01-01"   # history used for how fast gas reverts (SAP + World Bank European gas before 2018)
+gas_level_years = 10         # the long-run gas level = real average of this many recent years
+# carbon_price_path = { 2030 = 70, 2035 = 90 }   # UK ETS allowance, real GBP/tCO2 (default: held at the latest)
 
 [outlook]
 # Other views of the GB price beside UKPP's own forecast (`ukpp outlook`, the Synthesis page).
@@ -47,6 +57,8 @@ third_party_dir = ""      # e.g. "C:/Users/you/OneDrive/Documents/Research/Third
 divergence_threshold = 0.20   # UKPP 'diverges' in a year when it is this far from the other models' median
 future_inflation = 0.02       # CPI growth assumed after the last published ONS month
 stale_months = 6              # editions older than this are flagged on the Synthesis page
+age_half_life_months = 6      # an edition's weight in the synthesis halves every this many months
+max_age_months = 12           # editions older than this leave the synthesis average (still shown)
 pestel_rebase = true          # shift the PESTEL path so its GBP 80 2025 baseline matches the actual 2025 average
 exclude_from_synthesis = []   # model codes (or prefixes) left out of the average (UKPP model-only is always left out)
 # pestel_captured = ["global energy price", "growth of renewables"]   # override which factors UKPP already covers
@@ -64,6 +76,8 @@ rescore_days = 3            # re-score a category at least this often (needs an 
 rescore_min_articles = 3    # ... or sooner when it has this many new strong articles
 new_factor_min_articles = 3 # news-named factors join the catalogue after this many articles
 score_model = "claude-sonnet-4-5"   # scores; mapping uses [news] label_model (Haiku)
+max_step_without_news = 3.0   # GBP/MWh a factor's score may move per rescoring without new strong evidence
+smooth_scorings = 3           # a factor's score = the average of its last this-many scorings
 
 [sources]
 # Optional: pin the World Bank monthly workbook if the automatic link discovery ever fails.
