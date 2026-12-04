@@ -1,5 +1,21 @@
 # Build log
 
+## Build-out realism, served low-carbon share, card explanations (4 Dec 2026)
+
+* History check (REPD, GB): recent consents are built far less than the 2010-18 cohort the model used
+  (onshore wind consented 2017-19: 41% built, 25% abandoned; large solar 2017-21: 24-36% built), and annual build
+  since 2019 is well below the 1.5x-record pace the model allowed every year (it was at that limit throughout).
+  Now: Kaplan-Meier build curves on consents since 2014 (pending projects censored), the pace limited to 1x the
+  best of the last ten years for consented and planned projects (under construction exempt), batteries paced on
+  DESNZ's count. Wind in 2036: 64 GW (was 77); solar 52 (65).
+* Nuclear: AGR closures (2028 / 2030) and new reactors at the operators' dates, SMRs without contracts not
+  counted. Heysham 2 and Torness previously never closed in the model, and announced SMRs counted from 2030.
+  Nuclear in 2036: 4.2 GW (was 9.9).
+* Low-carbon share: the hourly model's share of demand met half-hour by half-hour (migration 011,
+  `lowcarbon_served`), used in the report and the Forecast page; about 56% in 2027 to 68% in 2036.
+* Report: a table against the Clean Power 2030 plan; the method stated.
+* Portal: hovering a card or panel title explains it; "Update all data" is in the title bar on every page.
+
 ## Hydro and pumped storage reworked; report wording fixed (4 Dec 2026)
 
 * Hydro was counted twice where REPD and GEM named a station differently or placed it apart (Glendoe, Tummel,

@@ -256,6 +256,15 @@ dl.facts dd { margin: 0; overflow-wrap: anywhere; }
 
 /* "Update all data" */
 .page-actions { display: flex; justify-content: flex-end; margin-bottom: 12px; }
+.topbar-actions { display: flex; align-items: center; }
+.topbar-actions .refresh-box { flex-wrap: nowrap; }
+.topbar-actions .refresh-msg { max-width: 300px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 900px) { .topbar-actions .refresh-msg { display: none; } }
+/* explanations on card and panel titles */
+.has-help { cursor: help; text-decoration: underline dotted var(--muted); text-underline-offset: 3px; }
+.help-tip { position: absolute; z-index: 50; background: var(--surface); color: var(--ink); border: 1px solid var(--line);
+  border-radius: 8px; padding: 10px 12px; font-size: 12.5px; line-height: 1.45; box-shadow: 0 6px 24px rgba(0,0,0,.18);
+  pointer-events: none; }
 .refresh-box { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .refresh-msg { max-width: 420px; }
 .btn:disabled { opacity: .6; cursor: progress; }
@@ -348,7 +357,7 @@ tr.detail td { background: var(--surface-2); }
 @page { size: A4; margin: 16mm 14mm 16mm 14mm; }
 @media print {
   body, .app, .main, .view { background: #fff !important; }
-  .sidebar, .topbar, .no-print, .page-actions { display: none !important; }
+  .sidebar, .topbar, .no-print, .page-actions, .help-tip { display: none !important; }
   .app { display: block !important; }
   .main { margin: 0 !important; padding: 0 !important; }
   .report { box-shadow: none; max-width: none; padding: 0; margin: 0; font-size: 10.5pt; }

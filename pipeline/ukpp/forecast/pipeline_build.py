@@ -30,6 +30,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from ..projects import corrections
 from ..runlog import log
 
 GROUPS = {"wind": ["wind_onshore", "wind_offshore"], "solar": ["solar_pv"], "nuclear": ["nuclear"],
@@ -42,7 +43,6 @@ SPREAD_MONTHS = {"wind_offshore": (30, 60, 72), "nuclear": (36, 96, 120)}
 
 def _load(lake):
     root = lake.root / "projects"
-    from ..projects import corrections
     p = pd.read_parquet(root / "project.parquet")
     m = pd.read_parquet(root / "milestone.parquet")
     p = corrections.prepare(p[p["country_iso3"] == "GBR"].copy())   # net nuclear capacity, UK nation
@@ -85,56 +85,115 @@ def band_of(mw: float) -> str:
     return SIZE_BANDS[-1][2]
 
 
+# Probabilities and lead times come from projects consented since ERA_FROM: the current era of grid queues, CfD
+# auctions and large schemes. The earlier 2010-2018 cohort (Feed-in Tariff solar built within months, onshore wind
+# before the 2015 planning change) built far more of what it consented than recent cohorts are doing.
+ERA_FROM = "2014-01-01"
+KM_HORIZON_Y = 10.0
+KM_STEP_Y = 0.25
+DEAD = ["cancelled", "shelved", "refused"]
+
+
+def build_curve(appr: pd.Series, built_at: pd.Series, status: pd.Series, mw: pd.Series, today: pd.Timestamp) -> pd.Series:
+    """Share of consented capacity built within t years of consent (t = 0, 0.25, ... 10), capacity-weighted
+    Kaplan-Meier. Built projects count at their build age; cancelled ones stay in the denominator and are never
+    built; projects still pending count only up to their present age (they may yet be built). This uses the
+    recent cohorts without treating their pending projects as failures or as successes."""
+    ok = appr.notna() & mw.gt(0)
+    a, b, st, w = appr[ok], built_at.reindex(appr.index)[ok], status[ok], mw[ok]
+    built = st.isin(["operating", "retired", "mothballed"]) & b.notna()
+    t_build = ((b - a).dt.days / 365.25).clip(lower=0).where(built)
+    dead = st.isin(DEAD)
+    age_now = (today - a).dt.days / 365.25
+    grid = np.arange(0, KM_HORIZON_Y + 1e-9, KM_STEP_Y)
+    S, out = 1.0, []
+    for t in grid:
+        out.append(1 - S)
+        t1 = t + KM_STEP_Y
+        # at risk at t: not built before t, and observed at t (built later, dead, or pending and older than t)
+        risk = (~(t_build < t)) & (t_build.notna() | dead | (age_now > t))
+        ev = t_build.ge(t) & t_build.lt(t1)
+        r = float(w[risk].sum())
+        if r > 0:
+            S *= 1 - float(w[ev & risk].sum()) / r
+    return pd.Series(out, index=grid)
+
+
+def _km_stats(F: pd.Series) -> dict:
+    """p_build, the chance given age, and the median remaining wait given age, from a build curve."""
+    if F is None or F.empty or F.iloc[-1] <= 0:
+        return {}
+    Fend = float(F.iloc[-1])
+
+    def p_at(age):
+        f = float(np.interp(age, F.index, F.values))
+        return max(Fend - f, 0.0) / max(1 - f, 1e-9)
+
+    def wait_at(age):
+        f = float(np.interp(age, F.index, F.values))
+        half = f + (Fend - f) / 2
+        later = F[(F.index >= age) & (F.values >= half - 1e-12)]
+        return float(later.index[0] - age) if len(later) else np.nan
+    return {"p_build": Fend, "p_by_age": {k: round(p_at(k), 3) for k in (0, 1, 2, 3, 4, 5, 6, 8, 10)},
+            "p_at": p_at, "wait_at": wait_at, "median_y": wait_at(0.0)}
+
+
 def history_stats(p, m, techs, mw_lo: float = 0, mw_hi: float = np.inf) -> dict:
-    """Probabilities and lags from projects decided 2010-2018 (old enough to have been built), for projects
-    of mw_lo-mw_hi MW. All lags are capacity-weighted medians."""
+    """Probabilities and lags for projects of mw_lo-mw_hi MW. Consent -> operation from a capacity-weighted
+    Kaplan-Meier curve over consents since ERA_FROM (build_curve); construction -> operation and application ->
+    consent from projects started / submitted since ERA_FROM. All lags are capacity-weighted medians."""
+    today = pd.Timestamp.today().normalize()
     q = p[p["technology"].isin(techs)].set_index("id")
     q = q[(q["mw"] >= mw_lo) & (q["mw"] < mw_hi)]
     appr, start, comm = _first(m, "planning_approved"), _first(m, "construction_start"), _first(m, "commissioned", 0)
     refused, subm = _first(m, "planning_refused"), _first(m, "planning_submitted")
     built = q["status"].isin(["operating", "retired", "mothballed"])
     a = appr.reindex(q.index)
-    cohort = a.between("2010-01-01", "2018-12-31")
+    cohort = a.ge(ERA_FROM) & a.le(today - pd.DateOffset(years=1))
     mw = q["mw"].fillna(0)
-    p_build = float(mw[cohort & built].sum() / max(mw[cohort].sum(), 1)) if cohort.sum() > 20 else np.nan
-    s = start.reindex(q.index)
-    started = s.between("2010-01-01", "2021-12-31")
-    p_finish = float(mw[started & built].sum() / max(mw[started].sum(), 1)) if started.sum() > 10 else np.nan
     c = comm.reindex(q.index)
-    lag_ac = ((c - a).dt.days / 365.25)[cohort & c.notna() & built & (c > a - pd.Timedelta(days=180))]
-    lag_sc = ((c - s).dt.days / 365.25)[s.notna() & c.notna() & (c > s)]
+    km = _km_stats(build_curve(a[cohort], c, q["status"], mw, today)) if cohort.sum() > 20 else {}
+    s = start.reindex(q.index)
+    started = s.ge(ERA_FROM) & s.le(today - pd.DateOffset(years=2))
+    fin = build_curve(s[started], c, q["status"], mw, today) if started.sum() > 10 else None
+    p_finish = float(fin.loc[6.0]) if fin is not None else np.nan
+    lag_sc = ((c - s).dt.days / 365.25)[s.notna() & c.notna() & (c > s) & s.ge(ERA_FROM)]
     sub = subm.reindex(q.index)
-    decided = sub.between("2010-01-01", "2020-12-31") & (a.notna() | refused.reindex(q.index).notna())
+    decided = sub.ge(ERA_FROM) & sub.le(today - pd.DateOffset(years=2)) & (a.notna() | refused.reindex(q.index).notna())
     p_approve = float(mw[decided & a.notna()].sum() / max(mw[decided].sum(), 1)) if decided.sum() > 20 else np.nan
     lag_sa = ((a - sub).dt.days / 365.25)[decided & a.notna() & (a > sub)]
-    # chance a consent that is still unbuilt after `age` years gets built at all (stale consents rarely are)
-    ttb = ((c - a).dt.days / 365.25).where(built)
-    cm, ct = mw[cohort], ttb[cohort]
-    def p_given_age(age: float) -> float:
-        alive = cm[(ct.isna()) | (ct > age)]
-        if alive.sum() <= 0:
-            return 0.0
-        return float(cm[(ct > age)].sum() / alive.sum())
-    age_curve = {k: p_given_age(k) for k in (0, 1, 2, 3, 4, 5, 6, 8, 10)} if cohort.sum() > 20 else {}
-    return {"p_build_consented": p_build, "p_finish_started": p_finish, "p_approve": p_approve, "p_by_age": age_curve,
-            "lag_approved_to_online_y": _wmedian(lag_ac, mw) if len(lag_ac) > 10 else np.nan,
+    return {"p_build_consented": km.get("p_build", np.nan), "p_finish_started": p_finish, "p_approve": p_approve,
+            "p_by_age": km.get("p_by_age", {}), "_p_at": km.get("p_at"), "_wait_at": km.get("wait_at"),
+            "lag_approved_to_online_y": km.get("median_y", np.nan),
             "lag_start_to_online_y": _wmedian(lag_sc, mw) if len(lag_sc) > 10 else np.nan,
             "lag_submitted_to_approved_y": _wmedian(lag_sa, mw) if len(lag_sa) > 10 else np.nan,
-            "n_cohort": int(cohort.sum()), "n_built_with_dates": int(len(lag_ac))}
+            "n_cohort": int(cohort.sum()), "n_built_with_dates": int((cohort & built & c.notna()).sum()),
+            "era_from": ERA_FROM}
 
 
-PACE = {1.0: 1.5, 0.5: 1.0, 1.25: 2.0}     # build_factor -> multiple of the record year allowed
+# build_factor -> multiple of the best year of the last RECORD_YEARS allowed for consented and planned projects
+PACE = {1.0: 1.0, 0.5: 0.75, 1.25: 1.5}
+RECORD_YEARS = 10
 
 
 def _record_annual_additions(q, qm, techs) -> float:
-    """Largest calendar-year capacity commissioned in the source's history (MW)."""
+    """Largest calendar-year capacity commissioned in the last RECORD_YEARS complete years (MW): today's supply
+    chain, grid and planning system rather than the 2015 Feed-in Tariff rush."""
     comm = _first(qm, "commissioned", 0)
     built = q[q["status"].isin(["operating", "retired", "mothballed"])]
     d = comm.reindex(built.index)
     yr = d.dt.year
     by = built["mw"].groupby(yr).sum()
-    by = by[(by.index >= 2000) & (by.index < pd.Timestamp.today().year)]
+    this = pd.Timestamp.today().year
+    by = by[(by.index >= this - RECORD_YEARS) & (by.index < this)]
     return float(by.max()) if len(by) else 0.0
+
+
+def _official_battery_record(lake) -> float:
+    """Largest year of grid-scale battery additions in DESNZ's count (DUKES 5.16), MW; 0 without it."""
+    off = official_battery_by_year(lake)
+    ys = sorted(off)
+    return max((off[b] - off[a] for a, b in zip(ys, ys[1:])), default=0.0)
 
 
 def _source_for(p, techs):
@@ -158,15 +217,21 @@ def capacity_paths(lake, months: pd.DatetimeIndex, build_factor: float = 1.0) ->
         qm = m[m["project_id"].isin(q.index)]
         group_st = history_stats(q.reset_index(), qm, techs)
         def merged(st, fallback):
-            return {k: (st[k] if (isinstance(st[k], dict) and st[k]) or isinstance(st[k], int) or
-                        (isinstance(st[k], float) and np.isfinite(st[k])) else fallback[k]) for k in fallback}
+            ok = lambda v: ((isinstance(v, dict) and v) or isinstance(v, (int, str)) or callable(v)
+                            or (isinstance(v, float) and np.isfinite(v)))
+            out = {k: (st.get(k) if ok(st.get(k)) else fallback.get(k)) for k in fallback}
+            # the chance-given-age curve and the wait go together with the p_build they came from
+            if not ok(st.get("_p_at")):
+                out["_p_at"], out["_wait_at"] = fallback.get("_p_at"), fallback.get("_wait_at")
+            return out
         stats_by_tech, stats_by_band = {}, {}
         for t in techs:                       # per technology, then per size band where the history is large enough
             stats_by_tech[t] = merged(history_stats(q.reset_index(), qm, [t]), group_st)
             for lo, hi, name in SIZE_BANDS:
                 stats_by_band[(t, name)] = merged(history_stats(q.reset_index(), qm, [t], lo, hi), stats_by_tech[t])
         rnd = lambda v: round(v, 3) if isinstance(v, float) else ({a: round(b, 3) for a, b in v.items()} if isinstance(v, dict) else v)
-        notes[group] = {"source_id": src, **{t: {k: rnd(v) for k, v in d.items()} for t, d in stats_by_tech.items()},
+        notes[group] = {"source_id": src, **{t: {k: rnd(v) for k, v in d.items() if not k.startswith("_")}
+                                             for t, d in stats_by_tech.items()},
                         "by_size": {f"{t} {b}": {k: rnd(v) for k, v in d.items()
                                                   if k in ("p_build_consented", "lag_approved_to_online_y", "n_cohort",
                                                            "n_built_with_dates")}
@@ -175,19 +240,31 @@ def capacity_paths(lake, months: pd.DatetimeIndex, build_factor: float = 1.0) ->
         est_comm = _first(qm, "commissioned", 1)
         est_dec = _first(qm, "decommissioned", 1)
         appr, start, subm = _first(qm, "planning_approved"), _first(qm, "construction_start"), _first(qm, "planning_submitted")
+        sched = corrections.NUCLEAR_SCHEDULE if group == "nuclear" else {}
         cap = pd.Series(0.0, index=months)
         operating = q[q["status"] == "operating"]
         for pid, r in operating.iterrows():
             end = est_dec.get(pid)
+            sc = sched.get(str(r.get("source_record_id"))) if group == "nuclear" else None
+            if sc and sc.get("close"):
+                end = pd.Timestamp(sc["close"])          # the operator's announced end of generation
             cap += np.where((months < end) if pd.notna(end) else True, r["mw"] or 0.0, 0.0)
-        adds = []
+        adds = []                                   # (when, MW x probability, spread months, under construction?)
         for pid, r in q[q["status"].isin(["construction", "permitted", "pre_permit", "announced"])].iterrows():
             mw = float(r["mw"] or 0.0)
             tech = r["technology"]
             st = stats_by_band.get((tech, band_of(mw)), stats_by_tech.get(tech, group_st))
             lag_default = DEFAULT_LAG_YEARS.get(tech, 3.0)
+            if group == "nuclear":
+                # new nuclear follows the official schedule (corrections.NUCLEAR_SCHEDULE); a reactor without one
+                # (no consent and no investment decision) is not counted
+                sc = sched.get(str(r.get("source_record_id")))
+                if sc and sc.get("online"):
+                    adds.append((pd.Timestamp(sc["online"]), mw * sc["p"], 0, r["status"] == "construction"))
+                continue
             if pd.notna(est_comm.get(pid)):
-                adds.append((est_comm[pid], mw * (0.9 if r["status"] == "construction" else 0.5), 0))
+                adds.append((est_comm[pid], mw * (0.9 if r["status"] == "construction" else 0.5), 0,
+                             r["status"] == "construction"))
                 continue
             if r["status"] == "construction":
                 prob = st["p_finish_started"] if np.isfinite(st["p_finish_started"]) else 0.9
@@ -196,11 +273,13 @@ def capacity_paths(lake, months: pd.DatetimeIndex, build_factor: float = 1.0) ->
             elif r["status"] == "permitted":
                 prob = st["p_build_consented"] if np.isfinite(st["p_build_consented"]) else 0.4
                 a0 = appr.get(pid)
-                if pd.notna(a0) and st["p_by_age"]:
-                    age = (today - a0).days / 365.25
-                    ks = sorted(st["p_by_age"])
-                    prob = st["p_by_age"][max(k for k in ks if k <= max(age, 0))]
                 lag = st["lag_approved_to_online_y"] if np.isfinite(st["lag_approved_to_online_y"]) else lag_default
+                if pd.notna(a0) and callable(st.get("_p_at")):
+                    # an unbuilt consent of this age: its chance and its remaining wait from the build curve
+                    age = max((today - a0).days / 365.25, 0.0)
+                    prob = st["_p_at"](age)
+                    w = st["_wait_at"](age)
+                    lag = age + (w if np.isfinite(w) else lag_default)
                 if mw >= VERY_LARGE_MW:
                     lag = max(lag, VERY_LARGE_MIN_LAG_Y.get(tech, 0.0))
                 base, spread = appr.get(pid, today), SPREAD_MONTHS.get(tech, (12, 36, 48))[1]
@@ -215,29 +294,37 @@ def capacity_paths(lake, months: pd.DatetimeIndex, build_factor: float = 1.0) ->
                 base, spread = subm.get(pid, today), SPREAD_MONTHS.get(tech, (12, 36, 48))[2]
             base = base if pd.notna(base) else today
             when = base + pd.Timedelta(days=int(lag * 365.25))
-            adds.append((when, mw * prob, spread if when < today else 0))
-        wanted = pd.Series(0.0, index=months)        # cumulative additions the pipeline would deliver
-        for when, mw, spread in adds:
-            mw *= build_factor
-            if spread:
+            adds.append((when, mw * prob, spread if when < today else 0, r["status"] == "construction"))
+        k = np.arange(1, len(months) + 1)
+
+        def path(items):
+            w = pd.Series(0.0, index=months)
+            for when, mw_, spread, _ in items:
+                mw_ *= build_factor
                 # date already passed: spread evenly over the next `spread` months
-                k = np.arange(1, len(months) + 1)
-                wanted += mw * np.clip(k / spread, 0, 1)
-            else:
-                wanted += np.where(months >= when, mw, 0.0)
-        # pace: no year may add more than `pace` x the fastest year on record (queued capacity waits)
+                w += mw_ * np.clip(k / spread, 0, 1) if spread else np.where(months >= when, mw_, 0.0)
+            return w
+        cons_w = path([a_ for a_ in adds if a_[3]])          # under construction: built on its own schedule
+        rest_w = path([a_ for a_ in adds if not a_[3]])      # consented and planned: limited by the build pace
+        # pace: in any year, all additions together may not exceed `pace` x the best year of the last ten (projects
+        # under construction always proceed; consented ones queue for what is left)
         rec = _record_annual_additions(q, qm, techs)
-        pace = PACE.get(build_factor, 1.5) if group != "nuclear" else np.inf
+        if group == "storage":
+            rec = max(rec, _official_battery_record(lake))
+        pace = PACE.get(build_factor, 1.0) if group != "nuclear" else np.inf
         limit_m = rec * pace / 12 if rec > 0 else np.inf
-        built, delivered = 0.0, []
-        for v in wanted.values:
-            step = min(max(v - built, 0.0), limit_m)
+        built, delivered, prev_c = 0.0, [], 0.0
+        for c_, v in zip(cons_w.values, rest_w.values):
+            room = max(limit_m - (c_ - prev_c), 0.0)
+            prev_c = c_
+            step = min(max(v - built, 0.0), room)
             built += step
-            delivered.append(built)
+            delivered.append(c_ + built)
         cap += np.array(delivered)
         notes[group]["record_year_mw"] = round(rec, 0)
         notes[group]["pace_limit_mw_per_year"] = None if not np.isfinite(limit_m) else round(limit_m * 12, 0)
-        notes[group]["pipeline_mw_not_delivered_by_end"] = round(float(wanted.iloc[-1] - built), 0)
+        notes[group]["under_construction_mw_expected"] = round(float(cons_w.iloc[-1]), 0)
+        notes[group]["pipeline_mw_not_delivered_by_end"] = round(float(rest_w.iloc[-1] - built), 0)
         out[group] = cap
     if "storage" in out:
         out["storage"], notes["storage_official"] = battery_calibration(lake, months, out["storage"], p, m)

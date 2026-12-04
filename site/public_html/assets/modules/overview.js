@@ -8,7 +8,7 @@ App.register({
     const drivers = h("div", {});
     const counts = h("div", { class: "note" });
     view.append(
-      h("div", { class: "page-actions" }, App.refreshButton(),
+      h("div", { class: "page-actions" },
         h("a", { class: "btn small", href: "#/report", title: "A printable report: market, models, statistics, drivers, projects, PESTEL and the 1-10 year forecast" }, "Produce report")),
       App.remindersBox(),
       kpiRow,
@@ -30,10 +30,10 @@ App.register({
     kpis.forEach((k) => {
       const delta = k.chg30_pct;
       const spark = h("div", { "aria-hidden": "true", style: { height: "34px", marginTop: "6px" } });
-      const tile = h("div", { class: "panel kpi", tabindex: "0", role: "link",
-        title: "Open in Explorer", onclick: () => App.go("explorer", { ids: k.id }),
+      const tile = h("div", { class: "panel kpi", tabindex: "0", role: "link", "aria-label": `${k.name}: open in Explorer`,
+        onclick: () => App.go("explorer", { ids: k.id }),
         onkeydown: (e) => { if (e.key === "Enter") App.go("explorer", { ids: k.id }); } },
-        h("div", { class: "name" }, k.name),
+        h("div", { class: "name", "data-help-key": k.code }, k.name),
         h("div", { class: "value" }, fmt.auto(k.last), h("small", {}, k.unit)),
         h("div", { class: "delta muted" },
           h("span", { class: delta > 0 ? "up" : "down" }, fmt.pct(delta)), " 30-day avg vs prior 30 · ", fmt.date(k.last_date)),

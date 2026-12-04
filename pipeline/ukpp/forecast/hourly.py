@@ -192,7 +192,11 @@ def month_terms(model: dict, prof: dict, months: pd.DatetimeIndex, caps: pd.Data
                 extra = float(battery_gw.get(m, 0.0)) - float((battery_then or {}).get(k[0], 0.0))
                 R = shift_storage(R, p["day"], max(extra, 0.0))
             Phi = basis(R)
-            terms.append((float((Phi @ model["a"]).mean()), float((Phi @ model["b"]).mean()), float((R < 0).mean())))
+            dem = p["demand"] * di
+            # share of demand met by wind, solar and nuclear in each half-hour, after batteries; output beyond
+            # demand (exported, curtailed or stored and lost) is not counted
+            served = float(1 - np.clip(R, 0, None).sum() / max(dem.sum(), 1e-9))
+            terms.append((float((Phi @ model["a"]).mean()), float((Phi @ model["b"]).mean()), float((R < 0).mean()), served))
         out[m] = terms
     return out
 
@@ -213,6 +217,12 @@ def simulate(model: dict, terms: dict, months: pd.DatetimeIndex, fuel: np.ndarra
         B = np.array([tm[i][1] for i in pick])
         price[:, t] = A + B * fuel[:, t] + e
     return price
+
+
+def served_share(terms: dict) -> pd.Series:
+    """Share of demand met by low-carbon output (wind, solar, nuclear), half-hour by half-hour, surplus not counted,
+    by month (average over weather years). Unlike output / demand it cannot pass 100%."""
+    return pd.Series({m: float(np.mean([x[3] for x in v])) if v else np.nan for m, v in terms.items()})
 
 
 def surplus_share(terms: dict) -> pd.Series:

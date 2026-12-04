@@ -5,12 +5,12 @@ App.register({
     const { h, fmt, api } = App;
     const latest = await api("forecast.latest");
     if (!latest.run) {
-      view.append(h("div", { class: "page-actions" }, App.refreshButton()), h("div", { class: "panel" }, App.empty("No forecast yet",
+      view.append(h("div", { class: "panel" }, App.empty("No forecast yet",
         "Press Update all data, or run python -m ukpp forecast and then python -m ukpp sync.")));
       return;
     }
     if (!latest.range || !latest.range.last) {
-      view.append(h("div", { class: "page-actions" }, App.refreshButton()), h("div", { class: "panel" }, App.empty("The latest forecast has no data in the database",
+      view.append(h("div", { class: "panel" }, App.empty("The latest forecast has no data in the database",
         "Run python -m ukpp sync (or press Update all data).")));
       return;
     }
@@ -83,7 +83,7 @@ App.register({
             oth, " Other forecasts"),
           M.toggle(),
           h("span", { class: "spacer" }),
-          h("div", { class: "field" }, "Data", h("div", { class: "btn-row" }, App.refreshButton(), App.snapshotButton(),
+          h("div", { class: "field" }, "Data", h("div", { class: "btn-row" }, App.snapshotButton(),
             h("a", { class: "btn small", href: "#/report", title: "A printable report: market, models, statistics, drivers, projects, PESTEL and the 1-10 year forecast" }, "Produce report")))),
         h("p", { class: "note" }, `Forecast made ${fmt.date(run.started_at)} from prices to ${fmt.date(run.as_of)}. `, run.summary || "")),
       headline,
@@ -271,7 +271,9 @@ App.register({
     function drawStory(s, m) {
       storyEl.innerHTML = "";
       const rows = m.rows.map((r) => ({ ...r, p10: +r.p10, p50: +r.p50, p90: +r.p90, gas: r.gas_p50 === null ? null : +r.gas_p50,
-        lc: r.lowcarbon === null ? null : +r.lowcarbon, wind: +r.wind_gw, solar: +r.solar_gw, nuc: +r.nuclear_gw }));
+        lc: r.lowcarbon === null ? null : +r.lowcarbon, wind: +r.wind_gw, solar: +r.solar_gw, nuc: +r.nuclear_gw,
+        served: r.lowcarbon_served === null || r.lowcarbon_served === undefined ? null : +r.lowcarbon_served,
+        surplus: r.surplus_share === null || r.surplus_share === undefined ? null : +r.surplus_share }));
       const drv = rows.filter((r) => r.gas !== null && r.lc !== null);
       const gbp = (v) => "£" + fmt.num(v, 0);
       const mon = (d) => new Date(d.slice(0, 10) + "T00:00:00Z").toLocaleString("en-GB", { month: "short", year: "numeric", timeZone: "UTC" });
@@ -284,7 +286,8 @@ App.register({
       }
       // compare the first and last 12 months when the period allows (removes the season); otherwise first vs last month
       const yr = drv.length >= 24;
-      const pack = (w) => ({ month: w[0].month, p50: avg(w, "p50"), gas: avg(w, "gas"), lc: avg(w, "lc"), wind: avg(w, "wind"), solar: avg(w, "solar") });
+      const pack = (w) => ({ month: w[0].month, p50: avg(w, "p50"), gas: avg(w, "gas"), lc: avg(w, "lc"), wind: avg(w, "wind"), solar: avg(w, "solar"),
+        served: w.every((r) => r.served !== null) ? avg(w, "served") : null, surplus: w.every((r) => r.surplus !== null) ? avg(w, "surplus") : null });
       const a = yr ? pack(drv.slice(0, 12)) : pack([drv[0]]), b = yr ? pack(drv.slice(-12)) : pack([drv[drv.length - 1]]);
       const endM = mon(drv[drv.length - 1].month);
       const startLabel = yr ? "over the next 12 months" : `in ${mon(drv[0].month)}`, endLabel = yr ? `over the final 12 months (to ${endM})` : `in ${endM}`;
@@ -306,7 +309,10 @@ App.register({
         + (lr && st.scenario !== "low_gas" && st.scenario !== "high_gas" ? ` as it reverts towards its 2018–26 average of ${gbp(lr)}.` : ` under this scenario.`)
         + ` Each £1 on gas moves power by about ${"£" + fmt.num(sens, 1)}.`;
       const lcTxt = `Wind grows from ${fmt.num(a.wind, 0)} to ${fmt.num(b.wind, 0)} GW and solar from ${fmt.num(a.solar, 0)} to ${fmt.num(b.solar, 0)} GW,`
-        + ` lifting the low-carbon share of generation from ${fmt.num(100 * a.lc, 0)}% to ${fmt.num(100 * b.lc, 0)}%`
+        + (a.served !== null && b.served !== null
+          ? ` so the share of demand met by wind, solar and nuclear goes from ${fmt.num(100 * a.served, 0)}% to ${fmt.num(100 * b.served, 0)}%`
+            + (b.surplus !== null ? `, with more low-carbon output than demand in ${fmt.num(100 * b.surplus, 0)}% of half-hours by the end` : "")
+          : ` lifting the low-carbon share of generation from ${fmt.num(100 * a.lc, 0)}% to ${fmt.num(100 * b.lc, 0)}%`)
         + ` (~${share(dLc)} of the change), so fewer hours are set by gas.`;
 
       const nucMin = rows.reduce((x, r) => (r.nuc < x.nuc ? r : x), rows[0]), nucEnd = rows[rows.length - 1].nuc, nuc0 = rows[0].nuc;
@@ -451,12 +457,12 @@ App.register({
       for (const r of m.rows) tb.appendChild(h("tr", {},
         h("td", { class: "nowrap" }, r.month.slice(0, 7)), h("td", { class: "num" }, fmt.num(+r.p10, 0)), h("td", { class: "num" }, fmt.num(+r.p50, 0)),
         h("td", { class: "num" }, fmt.num(+r.p90, 0)), h("td", { class: "num" }, r.gas_p50 === null ? "–" : fmt.num(+r.gas_p50, 0)),
-        h("td", { class: "num" }, r.lowcarbon === null ? "–" : fmt.num(100 * r.lowcarbon, 0) + "%"),
+        h("td", { class: "num" }, (r.lowcarbon_served ?? r.lowcarbon) === null || (r.lowcarbon_served ?? r.lowcarbon) === undefined ? "–" : fmt.num(100 * (r.lowcarbon_served ?? r.lowcarbon), 0) + "%"),
         h("td", { class: "num" }, r.wind_gw === null ? "–" : fmt.num(+r.wind_gw, 1)), h("td", { class: "num" }, r.solar_gw === null ? "–" : fmt.num(+r.solar_gw, 1)),
         h("td", { class: "num" }, r.nuclear_gw === null ? "–" : fmt.num(+r.nuclear_gw, 1))));
       monthlyEl.appendChild(h("div", { class: "table-wrap", style: { maxHeight: "50vh" } }, h("table", { class: "data" },
         h("thead", {}, h("tr", {}, h("th", {}, "Month"), h("th", { class: "num" }, "10%"), h("th", { class: "num" }, "Median"), h("th", { class: "num" }, "90%"),
-          h("th", { class: "num" }, "Gas (median)"), h("th", { class: "num" }, "Low-carbon share"), h("th", { class: "num" }, "Wind GW"),
+          h("th", { class: "num" }, "Gas (median)"), h("th", { class: "num", title: "Share of demand met by wind, solar and nuclear, half-hour by half-hour; output beyond demand is not counted" }, "Low-carbon share of demand"), h("th", { class: "num" }, "Wind GW"),
           h("th", { class: "num" }, "Solar GW"), h("th", { class: "num" }, "Nuclear GW"))), tb)));
     }
 

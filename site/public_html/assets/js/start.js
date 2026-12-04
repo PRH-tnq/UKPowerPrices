@@ -24,6 +24,9 @@
     nav.appendChild(a);
   });
 
+  // "Update all data" in the top bar, on every page
+  $("#topbarActions").appendChild(App.refreshButton());
+
   // data freshness in the top bar
   App.meta().then((m) => {
     const f = m.freshness || {};

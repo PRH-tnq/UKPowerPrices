@@ -178,12 +178,14 @@ def run(cfg, lake, end: date | None = None, demand_growth: float | None = None) 
                 g_fwd, g_mult = alt, 1.0
         sims, gas = F.simulate(model, months, lc, gas_anchor=g_mult, forward=g_fwd, carbon_path=carbon)
         surplus = pd.Series(np.nan, index=months)
+        served = lc.clip(upper=1.0)                      # monthly model: output / demand (ceiling applied)
         if long_model == "hourly":
             terms = H.month_terms(hm, prof, months, caps, dem_idx,
                                   (caps["storage"] / 1000) if "storage" in caps else None, bat_then)
             cpath = (carbon.reindex(months).values if (carbon is not None and hm["carbon"]) else 0.0)
             sims = H.widen(H.simulate(hm, terms, months, gas + cpath), bt_h.attrs.get("band_scale", 1.0))
             surplus = H.surplus_share(terms)
+            served = H.served_share(terms)
         mq = {q: pd.Series(np.percentile(sims, p, axis=0), index=months) for q, p in (("p10", 10), ("p50", 50), ("p90", 90))}
         use_pe = sc.get("pestel", True) and bool(pe_meta)
         adj = (pe_adj.clip(-0.35 * mq["p50"], 0.35 * mq["p50"]) if use_pe else pe_adj * 0)
@@ -196,7 +198,8 @@ def run(cfg, lake, end: date | None = None, demand_growth: float | None = None) 
                                      "wind_gw": caps["wind"].values / 1000, "solar_gw": caps["solar"].values / 1000,
                                      "nuclear_gw": caps["nuclear"].values / 1000,
                                      "storage_gw": (caps["storage"].values / 1000) if "storage" in caps else np.nan,
-                                     "surplus_share": surplus.reindex(months).values}))
+                                     "surplus_share": surplus.reindex(months).values,
+                                     "lowcarbon_served": served.reindex(months).values}))
         month_of = days.to_period("M").to_timestamp()
         fac = wk.reindex(days.dayofweek).values
         long_q = {q: mq[q].reindex(month_of).values * fac for q in mq}

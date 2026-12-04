@@ -6,7 +6,7 @@ App.register({
     const { h, fmt, api } = App;
     const d = await api("outlook.latest");
     if (!d.meta) {
-      view.append(h("div", { class: "page-actions" }, App.refreshButton()), h("div", { class: "panel" }, App.empty("No comparison yet",
+      view.append(h("div", { class: "panel" }, App.empty("No comparison yet",
         "Set outlook.pestel_workbook and outlook.third_party_dir in pipeline/config.toml, then press Update all data " +
         "(or run python -m ukpp outlook and python -m ukpp sync).")));
       return;
@@ -37,7 +37,7 @@ App.register({
     const pestelChart = h("div", { class: "chart-box" });
     const pestelEl = h("div", {});
     view.append(
-      h("div", { class: "page-actions" }, MN.toggle(), h("span", { class: "spacer" }), App.refreshButton(), App.snapshotButton()),
+      h("div", { class: "page-actions" }, MN.toggle(), h("span", { class: "spacer" }), App.snapshotButton()),
       banner,
       h("div", { class: "panel" },
         h("div", { class: "panel-head" }, h("h2", {}, `GB baseload price by model (${MN.perMWh()})`),

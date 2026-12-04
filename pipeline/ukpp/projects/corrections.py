@@ -48,6 +48,26 @@ NUCLEAR_NET = {
     "G100000500430": ("Wylfa 1", 490), "G100000500396": ("Wylfa 2", 490),
 }
 
+# UK nuclear: announced end of generation for operating reactors, and expected start (with the probability used in
+# the central forecast) for new ones. Reactors without an entry and without a consent and investment decision are
+# not counted. Checked 2026-12-04:
+#   AGR closures: EDF 2025 fleet update (Heysham 1, Hartlepool to March 2028; Heysham 2, Torness to March 2030).
+#   Sizewell B: no closure date; EDF is seeking an extension from 2035 to 2055 (assumed to run).
+#   Hinkley Point C: unit 1 start-up 2030 (EDF, Feb 2026); unit 2 a year later (EDF's unit spacing). p 0.9.
+#   Sizewell C: FID July 2025; "generation to begin from the mid-to-late 2030s" (DESNZ business case). p 0.8.
+#   Wylfa SMRs: site chosen Nov 2025, "grid by the mid-2030s", no investment decision yet. p 0.4.
+#   Other SMRs (North Teesside, Cumbria, Llynfi, Wylfa units 4-8): announced only: not counted.
+NUCLEAR_SCHEDULE = {
+    "G100000501025": {"close": "2028-03-31"}, "G100000501026": {"close": "2028-03-31"},      # Hartlepool
+    "G100000501027": {"close": "2028-03-31"}, "G100000501028": {"close": "2028-03-31"},      # Heysham 1
+    "G100000501029": {"close": "2030-03-31"}, "G100000501030": {"close": "2030-03-31"},      # Heysham 2
+    "G100000500434": {"close": "2030-03-31"}, "G100000500435": {"close": "2030-03-31"},      # Torness
+    "G100000501035": {"online": "2030-07-01", "p": 0.9}, "G100000501036": {"online": "2031-07-01", "p": 0.9},   # Hinkley C
+    "G100001017733": {"online": "2037-01-01", "p": 0.8}, "G100001017734": {"online": "2038-01-01", "p": 0.8},   # Sizewell C
+    "G100001094936": {"online": "2036-07-01", "p": 0.4}, "G100001095041": {"online": "2037-07-01", "p": 0.4},   # Wylfa SMR 1-2
+    "G100001095042": {"online": "2038-07-01", "p": 0.4},                                                        # Wylfa SMR 3
+}
+
 NATIONS = {"england": "ENG", "scotland": "SCT", "wales": "WLS", "northern ireland": "NIR"}
 # Northern Ireland, coarse outline (lon, lat): leaves out the Mull of Kintyre (55.29 N) and Galloway (-5.0 E)
 NI_OUTLINE = [(-8.18, 54.47), (-7.55, 54.12), (-6.62, 54.03), (-6.05, 54.02), (-5.43, 54.38), (-5.45, 54.72),

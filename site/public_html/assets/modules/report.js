@@ -126,13 +126,19 @@ App.register({
     const topPestel = pestel ? [...pestel.items].filter((i) => i.kind !== "bill").sort((a, b) => (+b.n_articles) - (+a.n_articles))[0] : null;
     // the last forecast year, at most year 10 (Math.min over every year would pick the first one)
     const yLC = Math.min(y10, Math.max(...dr.map((r) => +r.m.slice(0, 4))));
-    const lc1 = drYear(y1, "lowcarbon"), lc10 = drYear(yLC, "lowcarbon");
+    // the share of demand met by wind, solar and nuclear half-hour by half-hour (hourly model; surplus not counted),
+    // else the monthly model's output / demand share, which has a ceiling
+    const hasServed = dr.some((r) => r.lowcarbon_served !== null && r.lowcarbon_served !== undefined);
+    const key = hasServed ? "lowcarbon_served" : "lowcarbon";
+    const lc1 = drYear(y1, key), lc10 = drYear(yLC, key), sur10 = drYear(yLC, "surplus_share");
     const lcCeil = P.lowcarbon_ceiling || 0.8;
+    const what = hasServed ? "the share of demand met by wind, solar and nuclear" : "the low-carbon share of generation";
     const lcMove = !(Number.isFinite(lc1) && Number.isFinite(lc10)) ? "" : Math.abs(lc10 - lc1) < 0.01
-      ? `the low-carbon share of generation staying near ${n0(100 * lc1)}%`
-      : `the low-carbon share of generation ${lc10 > lc1 ? "rising" : "falling"} from about ${n0(100 * lc1)}% in ${y1} to ${n0(100 * lc10)}% in ${yLC}`
+      ? `${what} staying near ${n0(100 * lc1)}%`
+      : `${what} ${lc10 > lc1 ? "rising" : "falling"} from about ${n0(100 * lc1)}% in ${y1} to ${n0(100 * lc10)}% in ${yLC}`
         + (lc10 > lc1 ? " as wind, solar and new nuclear are built" : " as demand grows faster than low-carbon supply")
-        + (lc10 >= lcCeil - 0.005 ? ` (the most the model uses: beyond it, extra wind and solar show up as surplus hours rather than a higher share)` : "");
+        + (hasServed && Number.isFinite(sur10) && sur10 >= 0.01 ? `, with more low-carbon output than demand in ${n0(100 * sur10)}% of half-hours by then (exported, stored or curtailed, not counted)` : "")
+        + (!hasServed && lc10 >= lcCeil - 0.005 ? ` (the most the model uses: beyond it, extra wind and solar show up as surplus hours rather than a higher share)` : "");
     const yP = pestel ? Math.min(y1 + 4, Math.max(...pestel.totals.map((r) => +r.year))) : null;
     const gas1 = M.annualFromReal(drYear(y1, "gas_p50"), y1), yL = Math.min(+h10.a.slice(0, 4), Math.max(...dr.map((r) => +r.m.slice(0, 4))));
     const gasL = M.annualFromReal(drYear(yL, "gas_p50"), yL);
@@ -291,6 +297,29 @@ App.register({
     const chp = off("UK.DUKES.CHP.ALL.CHP_GQ", "UK.DUKES.CHP.ALL.CHP_OTHER");
     const offDate = (AUDIT[0] || [])[2] ? fmt.date(AUDIT[0][2].d) : "";
     const caps = dr.filter((r) => r.m.endsWith("-12") || r.m === dr[dr.length - 1].m);
+    // the central forecast's capacity at the end of 2030 against the government's Clean Power 2030 Action Plan
+    // (DESNZ, Dec 2024, Table 1) and against the pace of recent years
+    function benchmarkTable() {
+      const dec = (y) => dr.find((r) => r.m === `${y}-12`);
+      const r30 = dec(2030), rEnd = dec(Math.min(y10, Math.max(...dr.map((r) => +r.m.slice(0, 4)))));
+      if (!r30) return null;
+      const now = dr[0];
+      const CP = [["Wind", "wind_gw", 70, 79], ["Solar", "solar_gw", 45, 47], ["Batteries", "storage_gw", 23, 27], ["Nuclear", "nuclear_gw", 3, 4]];
+      const yrs = 2030 - +now.m.slice(0, 4) + (12 - +now.m.slice(5, 7)) / 12;
+      const rows = CP.filter(([, k]) => r30[k] !== null && r30[k] !== undefined).map(([t, k, lo, hi]) => {
+        const v = +r30[k], need = ((lo - +now[k]) / yrs), got = ((v - +now[k]) / yrs);
+        return [t, n0(+now[k], 1), n0(v, 1), `${lo}–${hi}`, v < lo ? `${n0(100 * (v / lo - 1))}% below` : v > hi ? "above" : "within",
+          `${n0(got, 1)} / ${n0(need, 1)}`, rEnd ? n0(+rEnd[k], 1) : "–"];
+      });
+      const cap = P.capacity_assumptions || {};
+      const on = (cap.wind || {}).wind_onshore || {}, off = (cap.wind || {}).wind_offshore || {}, so = (cap.solar || {}).solar_pv || {};
+      return T("Central forecast against the Clean Power 2030 plan (GW)",
+        tbl(["Technology", `Now (${now.m})`, "End of 2030", "Clean Power 2030", "Forecast vs plan", "GW a year: forecast / plan needs", `End of ${rEnd ? rEnd.m.slice(0, 4) : ""}`], rows),
+        "Clean Power 2030 Action Plan (DESNZ, December 2024), Table 1 ranges for Great Britain; wind is onshore and offshore together (27–29 + 43–50 GW). The forecast builds what the project pipeline is likely to deliver, not what the plan needs: "
+        + `a consented project is counted at the share of recent consents that were built (since 2014, allowing for those still pending: onshore wind ${n0(100 * (on.p_build_consented || 0))}%, offshore ${n0(100 * (off.p_build_consented || 0))}%, solar ${n0(100 * (so.p_build_consented || 0))}%), `
+        + "and consented and planned projects together are not built faster than the best year of the last ten (projects already under construction always proceed). "
+        + "New nuclear follows the operators' schedules: Hinkley Point C from 2030, Sizewell C in the late 2030s, small modular reactors only once they have a site and contract, at 40%.");
+    }
     const ca = P.capacity_assumptions || {};
     paper.append(section("Projects and capacity",
       p(`The project database holds ${fmt.big(d.counts.projects)} projects worldwide; Table ${tabN + 1} summarises GB. The forecast turns the GB pipeline into a capacity path (Figure ${figN + 1}): wind rises from about ${n0(drYear(y1, "wind_gw"))} GW in ${y1} to ${n0(drYear(+h10.a.slice(0, 4), "wind_gw"))} GW in ${h10.a.slice(0, 4)}, solar from ${n0(drYear(y1, "solar_gw"))} to ${n0(drYear(+h10.a.slice(0, 4), "solar_gw"))} GW, and nuclear moves from ${n0(drYear(y1, "nuclear_gw"), 1)} to ${n0(drYear(+h10.a.slice(0, 4), "nuclear_gw"), 1)} GW as AGR stations close and Hinkley Point C starts. `
@@ -308,12 +337,13 @@ App.register({
         "DUKES Table 5.12 (installed capacity, all generators, Great Britain, end of year) and 5.16 (grid-scale batteries, UK). "
         + "This database is as of the latest update, so additions since the year end show as a positive difference. ⚑ more than 10% apart. "
         + (chp ? `Combined heat and power, all fuels: ${n0(chp.v)} MW in the UK (DUKES 5.15), counted within the rows above.` : "")) : null,
-      F("GB low-carbon capacity in the central forecast (GW, end of year) and low-carbon share of generation", chart(220, { type: "bar",
+      benchmarkTable(),
+      F(`GB low-carbon capacity in the central forecast (GW, end of year) and ${hasServed ? "the share of demand it meets (December)" : "low-carbon share of generation"}`, chart(220, { type: "bar",
         data: { labels: caps.map((r) => r.m.slice(0, 4)), datasets: [
           { label: "Wind", data: caps.map((r) => +r.wind_gw), backgroundColor: C.teal, stack: "c" },
           { label: "Solar", data: caps.map((r) => +r.solar_gw), backgroundColor: C.gold, stack: "c" },
           { label: "Nuclear", data: caps.map((r) => +r.nuclear_gw), backgroundColor: C.purple, stack: "c" },
-          { type: "line", label: "Low-carbon share (%, right)", data: caps.map((r) => 100 * r.lowcarbon), borderColor: INK, yAxisID: "y2", pointRadius: 2 }] },
+          { type: "line", label: hasServed ? "Share of demand met by low-carbon output (%, right)" : "Low-carbon share (%, right)", data: caps.map((r) => 100 * (hasServed ? +r.lowcarbon_served : +r.lowcarbon)), borderColor: INK, yAxisID: "y2", pointRadius: 2 }] },
         options: { scales: { x: { stacked: true }, y: { stacked: true, title: { display: true, text: "GW" } },
           y2: { position: "right", min: 0, max: 100, grid: { display: false }, title: { display: true, text: "%" } } } } })),
       Object.keys(ca).length ? h("p", { class: "rnote" }, "Build assumptions: " + Object.entries(ca).slice(0, 4).map(([k, v]) =>

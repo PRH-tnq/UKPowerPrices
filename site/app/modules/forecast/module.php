@@ -101,7 +101,7 @@ return [
             $rows = Db::all('SELECT DATE_FORMAT(f.target_date, "%Y-%m-01") month, AVG(f.p10) p10, AVG(f.p50) p50, AVG(f.p90) p90,
                                     MAX(d.gas_p50) gas_p50, MAX(d.lowcarbon) lowcarbon, MAX(d.wind_gw) wind_gw,
                                     MAX(d.solar_gw) solar_gw, MAX(d.nuclear_gw) nuclear_gw, MAX(d.pestel_adj) pestel_adj,
-                                    MAX(d.surplus_share) surplus_share
+                                    MAX(d.surplus_share) surplus_share, MAX(d.lowcarbon_served) lowcarbon_served
                              FROM forecast_point f
                              LEFT JOIN forecast_driver d ON d.run_id = f.run_id AND d.scenario = f.scenario
                                   AND d.month = DATE_FORMAT(f.target_date, "%Y-%m-01")

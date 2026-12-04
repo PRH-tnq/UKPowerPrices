@@ -6,7 +6,7 @@ App.register({
     await App.money.load();
     const M = App.money;
     const d = params.run ? await api("pestel.run", { id: params.run }) : await api("pestel.latest");
-    const actions = h("div", { class: "page-actions" }, M.toggle(), h("span", { class: "spacer" }), App.refreshButton(), App.snapshotButton());
+    const actions = h("div", { class: "page-actions" }, M.toggle(), h("span", { class: "spacer" }), App.snapshotButton());
     if (!d.run) {
       view.append(actions, h("div", { class: "panel" }, App.empty("No PESTEL analysis yet",
         d.error || "Press Update all data (or run python -m ukpp pestel, then python -m ukpp forecast and python -m ukpp sync).")));

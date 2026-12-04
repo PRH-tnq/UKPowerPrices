@@ -26,12 +26,35 @@ price shocks, uncertainty in the fitted coefficients and the model's leftover er
 |---|---|
 | Central | Gas returns towards its fitted long-run level; pipeline built at historical rates |
 | Low gas / High gas | Gas long-run level x0.7 / x1.5 |
-| Slow build / Fast build | Half / 1.25x the pipeline additions, with build rate limited to 1x / 2x the record year (central 1.5x) |
+| Slow build / Fast build | Half / 1.25x the pipeline additions, with build rate limited to 0.75x / 1.5x the best year of the last ten (central 1x) |
 
-**Capacity pipeline** (`forecast/pipeline_build.py`). Probabilities and lags come from your REPD history:
-the share of consented capacity that was built (falling with how long a consent has sat unbuilt), the time
-from consent to operation, and the approval rate. Projects with estimated dates in the database (Hinkley
-Point C, AGR closures) use those dates. Additions are capped at 1.5x the largest year on record.
+**Capacity pipeline** (`forecast/pipeline_build.py`). Probabilities and lags come from your REPD history,
+measured on projects consented since 2014 (the era of grid queues, CfD auctions and large schemes; the older
+Feed-in Tariff cohort built far more of what it consented). A capacity-weighted Kaplan-Meier curve gives the
+share of consented capacity built within t years of consent: projects still pending count only up to their
+present age, cancelled ones never get built. From it: the chance an unbuilt consent of a given age is ever built,
+and its remaining wait. On the data of 4 Dec 2026: onshore wind 48% (was 68% on the 2010-18 cohort), offshore
+48% (58%), solar 34% (79%), batteries 21% (40%).
+
+Pace: in any year, consented and planned projects may add no more than the best year of the last ten (central;
+0.75x slow, 1.5x fast); projects already under construction proceed regardless. Battery pace uses DESNZ's count
+(2.3 GW in 2025) where REPD lags. Recent history behind this: onshore wind built 0.1-0.6 GW a year since 2019;
+offshore about 1 GW a year on average (3.1 GW in 2022); listed solar 0.2-0.8 GW a year.
+
+Nuclear follows the operators' schedules (`projects/corrections.py` NUCLEAR_SCHEDULE): Heysham 1 and Hartlepool
+close in March 2028 and Heysham 2 and Torness in March 2030 (EDF); Hinkley Point C unit 1 starts in 2030 and unit 2
+in 2031 (at 90%); Sizewell C in the late 2030s (80%); the Wylfa small modular reactors from mid-2036 (40%, no
+investment decision yet); announced SMRs without a site contract are not counted.
+
+The report compares the central capacity path with the Clean Power 2030 Action Plan ranges. On 4 Dec 2026 the
+forecast reaches about 47 GW of wind in 2030 (plan: 70-79), 37 GW of solar (45-47), 16 GW of batteries (23-27)
+and 2.5-4 GW of nuclear (3-4): the forecast is what the pipeline is likely to deliver at recent rates, not what
+the plan needs.
+
+**Low-carbon share.** The hourly model reports the share of demand met by wind, solar and nuclear half-hour by
+half-hour, with output beyond demand (exported, stored or curtailed) not counted, so it cannot pass 100%
+(`hourly.served_share`, driver column `lowcarbon_served`). On 4 Dec 2026: about 56% in 2027 and 68% in 2036, with
+surplus in 17% of half-hours by 2036. The monthly model's output / demand share is held at most 80%.
 
 **Accuracy** (on your data, 3 Dec 2026). Out of sample, the short-term model beats "no change" by 10–19%
 from 1 to 45 days, 8% at 60 days, and loses at 90 days (where the blend has handed over). The long-term model

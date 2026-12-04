@@ -89,6 +89,7 @@ $boot = [
       <button class="btn ghost small menu-btn" id="menuBtn" type="button" aria-label="Menu">Menu</button>
       <h1 id="pageTitle">Loading…</h1>
       <div class="topbar-right" id="freshness"></div>
+      <div class="topbar-actions" id="topbarActions"></div>
     </header>
     <section id="view" class="view" aria-live="polite"></section>
   </main>
