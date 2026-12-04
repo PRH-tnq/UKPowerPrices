@@ -8,7 +8,8 @@ App.register({
     const drivers = h("div", {});
     const counts = h("div", { class: "note" });
     view.append(
-      h("div", { class: "page-actions" }, App.refreshButton()),
+      h("div", { class: "page-actions" }, App.refreshButton(),
+        h("a", { class: "btn small", href: "#/report", title: "A printable report: market, models, statistics, drivers, projects, PESTEL and the 1-10 year forecast" }, "Produce report")),
       kpiRow,
       h("div", { class: "grid cols-main-side" },
         h("div", { class: "panel" },

@@ -47,7 +47,8 @@ def _resolve(p: str) -> Path:
 
 
 def load_config(path: str | os.PathLike | None = None) -> Config:
-    cfg_path = Path(path) if path else Path(os.environ.get("UKPP_CONFIG", PIPELINE_DIR / "config.toml"))
+    env = (os.environ.get("UKPP_CONFIG") or "").strip()       # an empty value means "not set"
+    cfg_path = Path(path) if path else (Path(env) if env else PIPELINE_DIR / "config.toml")
     if not cfg_path.exists():
         example = PIPELINE_DIR / "config.example.toml"
         raise SystemExit(

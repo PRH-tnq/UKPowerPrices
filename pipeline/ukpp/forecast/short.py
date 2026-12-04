@@ -8,7 +8,8 @@ they extrapolate sensibly in crises.
 
 Honesty checks, all out of sample (walk-forward, refitted every 91 days on data available at the time):
   skill       1 - MAE(model) / MAE(no-change forecast)
-  coverage80  share of actual prices inside the 10-90% band, the band built only from earlier errors
+  coverage80  share of actual prices inside the 10-90% band, the band built exactly as for the live forecast
+              (last three years of errors) but only from errors already known at each origin
 Bands scale with recent volatility: errors are measured in units of the last 30 days' price volatility.
 """
 from __future__ import annotations
@@ -31,6 +32,7 @@ DRIVERS = [
 ALPHAS = [0.3, 3.0, 30.0, 300.0, 3000.0]
 REFIT_DAYS = 91
 MIN_TRAIN_DAYS = 730
+BAND_DAYS = 1095            # the 10-90% band uses the last three years of out-of-sample errors
 
 
 def features(panel: pd.DataFrame) -> pd.DataFrame:
@@ -149,9 +151,10 @@ def skill_table(oos: pd.DataFrame) -> pd.DataFrame:
         g = g.sort_values("origin")
         err = g["actual"] - g["pred"]
         z = err / g["vol"].clip(lower=1)
-        # rolling conformal band: quantiles of earlier standardised errors (at least 180 of them)
-        lo = z.expanding(180).quantile(0.10).shift(1)
-        hi = z.expanding(180).quantile(0.90).shift(1)
+        # the band exactly as forecast_now builds it: quantiles of the previous BAND_DAYS of standardised errors,
+        # using only errors already known at each origin (an error for horizon h is known h days later)
+        lo = z.rolling(BAND_DAYS, min_periods=180).quantile(0.10).shift(h)
+        hi = z.rolling(BAND_DAYS, min_periods=180).quantile(0.90).shift(h)
         inside = ((z >= lo) & (z <= hi))[lo.notna()]
         mae, mae0 = err.abs().mean(), g["actual"].abs().mean()
         out.append({"h": h, "n": len(g), "mae": mae, "mae_naive": mae0, "skill": 1 - mae / mae0,
@@ -174,7 +177,7 @@ def forecast_now(panel: pd.DataFrame, oos: pd.DataFrame, horizons=HORIZONS) -> p
         model, alpha = _fit_h(X[tm], target[tm])
         x0 = X.loc[[t0]].values
         d = float(model.predict(x0)[0])
-        g = oos[(oos["h"] == h) & (oos["origin"] >= t0 - pd.Timedelta(days=3 * 365))]
+        g = oos[(oos["h"] == h) & (oos["origin"] >= t0 - pd.Timedelta(days=BAND_DAYS))]
         z = ((g["actual"] - g["pred"]) / g["vol"].clip(lower=1)).dropna()
         vol = float(f["vol30"].loc[t0]) if pd.notna(f["vol30"].loc[t0]) else float(f["vol30"].dropna().iloc[-1])
         q = z.quantile([0.1, 0.5, 0.9]).values if len(z) > 50 else np.array([-1.28, 0, 1.28]) * np.sqrt(h)

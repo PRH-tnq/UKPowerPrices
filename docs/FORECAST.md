@@ -1,7 +1,8 @@
 # Price forecast and news
 
-The **Forecast** page shows the GB day-ahead baseload price forecast to any date you choose (up to the end of
-2035), with a 10–90% band, five scenarios, the assumptions behind them and how accurate the method has been.
+The **Forecast** page shows the GB day-ahead baseload price forecast to any date you choose up to 10 years after
+the last price (the horizon moves forward with every run; `[forecast] horizon_years` in config.toml), with a 10–90%
+band, five scenarios, the assumptions behind them and how accurate the method has been.
 
 ## How it works
 
@@ -41,7 +42,8 @@ page.
 factors UKPP's model does not cover, scored by Claude as changes from the model (docs/PESTEL.md). The scenario
 *Model only (before PESTEL)* is the forecast without it; the accuracy figures are for the model alone.
 
-**Real or nominal.** The model works in today's money (real £ of the forecast year). The *Prices* switch on the
+**Real or nominal.** The model works in today's money (real £ of the forecast year): the long-term model is fitted
+to monthly prices and gas converted to that money with ONS CPI, so its long-run gas level is a real average. The *Prices* switch on the
 Forecast, PESTEL, Synthesis and Snapshots pages shows everything either in that money or in money of the day
 (nominal), converting with ONS CPI by month and 2% a year after the last published month. Actual prices are
 nominal by nature and are deflated in real mode. The choice is remembered in the browser.
@@ -51,9 +53,36 @@ every scenario daily, drivers, skill, the PESTEL analysis, the synthesis and the
 label. The Snapshots page lists them, reopens one (with today's forecast for comparison), downloads it as JSON or
 deletes it. Snapshots are kept until deleted; the database otherwise keeps only the latest 10 forecast runs.
 
+**Report.** *Produce report* (Overview and Forecast pages, or the Report page) builds a professional report from the
+live model, about 13 A4 pages:
+1. cover with key figures and contents;
+2. executive summary;
+3. the market today (price statistics by year, price and gas history);
+4. how the models work, with the fitted parameters;
+5. statistical tests and out-of-sample accuracy;
+6. key drivers (correlations and Granger tests);
+7. projects and the capacity path;
+8. PESTEL;
+9. scenarios;
+10. comparison with other forecasts;
+11. the forecast over 1, 2, 3, 5 and 10 years, with risks;
+12. appendix of sources and glossary.
+
+*Print / Save as PDF* uses the browser's print dialog, with A4 page breaks set. *Download HTML* saves a
+self-contained copy with the charts as images. The narrative is written from the figures, and the report follows
+the Real/Nominal switch. The forecast runs exactly 10 years ahead of the last price; the year-10 window is the
+twelve months that end there.
+
 **Other forecasts.** The Synthesis page (docs/OUTLOOK.md) compares this forecast with the PESTEL model, Aurora,
 Cornwall Insight and market forwards, and averages them. Tick *Other forecasts* on this page to draw them as annual
 steps. Neither changes this forecast.
+
+**Data health.** Each run lists short-term inputs that are missing or more than 7 days old at the forecast date
+(run summary and `params.data_health`). The model fills such an input with its average, so the forecast still
+runs, but without that input's information.
+
+**Accuracy bands.** The out-of-sample coverage shown is measured with exactly the band the live forecast uses (the
+last three years of errors, only errors already known at each origin).
 
 **Not included.** Carbon prices (no free daily source), forward gas and power curves (licensed), policy
 changes not in the project database. The long-term model holds the low-carbon share at most 15 points above

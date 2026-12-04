@@ -5,7 +5,9 @@ Each run (`ukpp pestel`, part of Update all data, before the forecast):
 1. Catalogue: the workbook's 60 factors + reviewed additions + factors the news keeps naming (catalogue.py).
 2. Mapping: relevant news articles of the last 400 days are linked to a factor (mapping.py).
 3. Loudness: each factor's news weight = sum over its articles of
-       0.5 ** (age_days / half_life) x relevance x strength x confidence / 2        (half-life 120 days)
+       0.5 ** (age_days / half_life) x relevance x strength x confidence / 2 / (articles mapped that week)
+   (half-life 120 days). Dividing by the week's volume stops a bulk import or a busy feed from outweighing
+   quieter but more recent weeks.
    A category's share = its factors' loudness + a small equal floor, over the total.
 4. Items per category: n = share x total_items (36), at least 2 and at most 12. The loudest wholesale factors
    (kind level or risk) are selected; bill-only factors are listed but never selected.
@@ -70,6 +72,10 @@ def loudness(lake, items: list[dict], half_life: float, window_days: int, as_of:
     d = d[d["item_key"].notna()]
     age = (as_of - d["pub_date"]).dt.days.clip(lower=0)
     d["w"] = 0.5 ** (age / half_life) * d["relevance"].astype(float) * d["strength"].astype(float) * d["confidence"].astype(float) / 2
+    # collection volume varies a hundredfold between weeks (a bulk import, then a few RSS items a day), so each
+    # week's articles share one unit of weight: loudness measures what the news was about, not how much was collected
+    wk = d["pub_date"].dt.to_period("W")
+    d["w"] = d["w"] / wk.map(wk.value_counts()).astype(float)
     g = d.groupby("item_key").agg(loudness=("w", "sum"), n_articles=("uid", "size"),
                                   net_effect=("effect", lambda s: float(np.mean(s))))
     return g.reset_index().rename(columns={"item_key": "key"}), d
@@ -119,7 +125,7 @@ average GB day-ahead baseload price, in real GBP/MWh of {ref_year} money, for ea
 UKPP'S OWN FORECAST - not the factor's total effect.
 
 UKPP's long-term model already includes: the GB gas price (SAP) mean-reverting from today's level towards its
-2018-2026 average, with gas setting the price in most hours; the wind, solar and nuclear build-out from the project
+2018-2026 average in real terms, with gas setting the price in most hours; the wind, solar and nuclear build-out from the project
 pipeline (including Hinkley Point C and AGR closures); demand growing 1% a year; the seasonal pattern. It does NOT
 include: carbon prices or their changes, how long a supply shock lasts beyond normal mean reversion, the global LNG
 supply cycle, market-design or interconnector-access changes, specific demand step-changes (e.g. data centres),
@@ -415,7 +421,10 @@ def latest_totals(lake) -> tuple[pd.DataFrame | None, dict]:
     p = Path(lake.root) / "pestel" / "latest.json"
     if not p.exists():
         return None, {}
-    d = Path(json.loads(p.read_text(encoding="utf-8"))["run_dir"])
+    j = json.loads(p.read_text(encoding="utf-8"))
+    d = Path(lake.root) / "pestel" / "runs" / str(j.get("run_uid", ""))       # independent of where the lake lives
+    if not (j.get("run_uid") and (d / "totals.parquet").exists()):
+        d = Path(j["run_dir"])
     if not (d / "totals.parquet").exists():
         return None, {}
     return pd.read_parquet(d / "totals.parquet"), json.loads((d / "run.json").read_text(encoding="utf-8"))

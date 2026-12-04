@@ -1,5 +1,47 @@
 # Build log
 
+## Audit of the whole system, and a 10-year forward look (4 Dec 2026)
+
+Phil asked for a full audit (analytical errors, duplication, data and method weaknesses, ways to add rigour) and
+for the forecast to look 10 years ahead of the date it is run rather than to 2035. The audit report is the
+Claude doc "UKPP Model Audit - December 2026"; fixes made:
+
+- **Forecast horizon:** exactly `horizon_years` (10) after the last price; `default_end` retired. Forecast page:
+  quick button "10 yr" replaces "To 2035/36". Outlook uses only whole UKPP years.
+- **Real terms:** the long-term model was fitted to nominal history but its output was treated as today's money.
+  Price and gas are now converted to real GBP of the forecast year (ONS CPI) before fitting. Effect on the real
+  data: long-run gas 33.7 -> 35.8 GBP/MWh(th); long-run price about +2 GBP/MWh.
+- **Band coverage measured as served:** the reported coverage used expanding-window quantiles and the previous
+  day's errors (a small look-ahead); the live band uses the last three years. Both now use the live method, with
+  errors only once known (shift by h). Real data: coverage 69-79% overall, 79-85% in the last two years.
+- **PESTEL loudness normalised by weekly volume** (see docs/PESTEL.md).
+- **Data health:** stale or missing short-term inputs are listed in each run's summary.
+- **Update button:** jobs that failed inside a step (they log and carry on) were shown as a green tick; the step
+  is now marked "warn" and the button says which steps had failures.
+- **Projects:** milestones dated in the future can no longer be recorded as actual (2,130 REPD planning-expiry
+  dates were); applies from the next `load-projects`.
+- **Small fixes:** PESTEL's latest run is found by id under the lake (not an absolute path); an empty
+  UKPP_CONFIG counts as unset; `ukpp forecast` no longer crashes after a failed run.
+
+## Duplicate projects merged (3 Dec 2026)
+
+Phil found projects listed twice under small name variations (GEM and REPD both listing a solar farm). New
+`pipeline/ukpp/projects/dedup.py`; rules in `docs/DATA_SOURCES.md` ("One record per project").
+
+- Matching is blocked by country and technology group and a 0.1-degree grid, so the 263k records take about 15 s.
+- The lake is unchanged. `sync` works the merges out whenever project sources change (and on the first run),
+  compares them with the merges last sent (`lake/projects/dedup_synced.parquet`) and resends the sources on both
+  sides of any merge, new or dropped. The first sync after this change resends REPD, EIA-860 and most GEM
+  trackers (a one-off, a few minutes longer than usual).
+- `python -m ukpp dedup-projects --report file.csv` lists merges for review.
+- Rejected after checking samples: merging within one source by name alone (GEM oil and gas fields are split by
+  province; EIA-860 plant codes are distinct units). Same-source merges now need the same cleaned name, site
+  (0.5 km), size and phase, and are off for EIA-860; fields, pipelines and LNG are excluded.
+- Tests: `tests/test_dedup.py` (the screenshot cases plus each guard); `run_e2e.py` adds a near-duplicate GEM
+  record after the first sync and checks the database stores one project with an `also_listed_as` note.
+- The capacity charts were already protected (one source per country and technology); this fixes the Projects
+  page, project counts and searches.
+
 ## PESTEL page, PESTEL in the forecast, snapshots, real/nominal (3 Dec 2026)
 
 Phil asked for a PESTEL page that updates from the news on Update all data, with factor counts per category set

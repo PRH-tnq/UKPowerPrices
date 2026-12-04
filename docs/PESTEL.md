@@ -25,7 +25,9 @@ data** (the `pestel` step runs after the news and before the forecast) and feeds
    articles per request, about $0.70 per 1,000. Only new articles are sent. Without an API key, a fixed table
    maps the news label's category to a factor.
 3. **How loudly each factor features.** Each factor gets a news weight: the sum over its articles of
-   relevance × strength × confidence, discounted by age (120-day half-life).
+   relevance × strength × confidence, discounted by age (120-day half-life). Each week's articles share one unit
+   of weight, so a bulk import or a busy feed does not drown out quieter, more recent weeks (before this, April-May
+   2026's 1,900 imported articles carried 86% of all weight; now 22%).
 4. **Factors per category.** Each category gets factors in proportion to its share of the news: at least 2,
    at most 12, 36 in all. The loudest level and risk factors are chosen.
 5. **Weights within a category.** 60% news share plus 40% the workbook's relative importance (new factors take

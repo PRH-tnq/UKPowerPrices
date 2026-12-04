@@ -246,6 +246,7 @@
     database: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
     trend: '<path d="M3 17l6-6 4 4 8-8M15 7h6v6"/>',
     dot: '<circle cx="12" cy="12" r="4"/>',
+    file: '<path d="M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6"/>',
   };
   function icon(name) {
     return '<svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[name] || ICONS.dot) + "</svg>";
@@ -273,7 +274,11 @@
       }
       btn.disabled = false;
       btn.textContent = "Update all data";
-      if (s.state === "ok") msg.textContent = `Last updated ${ago(s.finished_ts)}`;
+      if (s.state === "ok") {
+        const warn = steps.filter((x) => x.status === "warn");
+        msg.textContent = `Last updated ${ago(s.finished_ts)}` + (warn.length ? ` (some jobs failed: ${warn.map((x) => x.label).join("; ")})` : "");
+        msg.title = warn.map((x) => `${x.name}: ${x.error}`).join("\n");
+      }
       else if (s.state === "error") {
         const bad = steps.filter((x) => x.status === "error").map((x) => x.label);
         msg.textContent = (bad.length ? `Last update had problems: ${bad.join("; ")}. ` : "") + (s.message || "");

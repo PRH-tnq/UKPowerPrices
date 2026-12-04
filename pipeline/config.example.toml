@@ -35,7 +35,7 @@ oilforecast_dir = "C:/Projects/OilForecast"
 label_model = "claude-haiku-4-5"
 
 [forecast]
-default_end = "2035-12-31"   # the forecast always runs at least this far; the portal shows any date up to it
+horizon_years = 10            # the forecast looks this many years ahead of the last price (moves with each run)
 demand_growth = 0.01         # electricity demand growth per year in the long-term model
 
 [outlook]

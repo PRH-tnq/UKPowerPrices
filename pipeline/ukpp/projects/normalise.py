@@ -262,6 +262,8 @@ class Collector:
         d, prec = parse_date(value, dayfirst=dayfirst)
         if d is None or d.year < 1900 or d.year > 2100:
             return
+        if not estimate and pd.Timestamp(d) > pd.Timestamp.today().normalize() + pd.Timedelta(days=31):
+            estimate = True        # a date in the future cannot have happened (e.g. REPD's planning expiry dates)
         self.milestones.append(dict(project_id=pid, milestone=milestone, source_id=self.source_id,
                                     event_date=d, date_precision=prec, is_estimate=int(estimate), note=note))
 

@@ -28,6 +28,26 @@ App.register({
     const unit = M.perMWh();
     const nSel = (c) => items.filter((i) => i.category === c && i.selected).length;
     const sign = (v) => (v > 0 ? "+" : v < 0 ? "−" : "") + fmt.num(Math.abs(v), 1);
+    // hover text for the factor tables
+    const rng = (lo, up) => `${sign(lo) || "0"} to ${sign(up) || "0"}`;
+    const effText = (i, s, withRange) => !s ? "–" : i.kind === "risk" ? `±${fmt.num(Math.max(s.up, -s.lo), 0)}`
+      : withRange ? `${sign(s.li) || "0.0"} (${rng(s.lo, s.up)})` : (sign(s.li) || "0.0");
+    const effTip = (i, y, s) => {
+      if (!s) return "Not scored for this year.";
+      const cred = `In the forecast it counts at ${fmt.num(100 * i.credibility, 0)}% (its credibility, from its weight in the category).`;
+      if (i.kind === "risk") return `${y}: a risk factor. It does not move the central price; it could push the annual average `
+        + `between ${sign(s.lo) || "0"} and ${sign(s.up) || "0"} ${unit} (lower and upper scores), which widens the forecast's range. ${cred}`;
+      return `${y}: most likely ${sign(s.li) || "0.0"} ${unit} on the annual average baseload price, compared with UKPP's own model. `
+        + `The bracket is the plausible range: lower ${sign(s.lo) || "0"}, upper ${sign(s.up) || "0"}. ${cred}`;
+    };
+    const TIP = {
+      weight: "Weight within the category: 60% how loudly the factor features in recent news, 40% its importance in your 2025 workbook. Adds to 100% per category.",
+      news: "News articles linked to this factor (last 400 days). Recent and strong articles count most towards its weight.",
+      effect: (y) => `Effect on the ${y} annual average GB baseload price, as a change from UKPP's own model, in ${unit}. `
+        + "Most likely value, with the plausible range (lower to upper) in brackets. Risk factors show ± their range: they widen the band but do not move the centre.",
+      risk: "Risk factor: adds uncertainty (shocks, volatility, weather) rather than shifting the central price. Its range widens the forecast's 10-90% band.",
+      newFactor: "Added because the news kept naming a driver that was not in the catalogue.",
+    };
     const scoredBy = (m) => (m && m !== "rules" ? `scored by Claude (${m})` : "scored by rules (no Anthropic key)");
 
     // ---- header
@@ -108,8 +128,11 @@ App.register({
           h("span", { class: "muted" }, `${sel.length} factors · ${fmt.num(100 * sh.share, 0)}% of the news`)),
         chartEl,
         h("div", { class: "table-wrap" }, h("table", { class: "data" },
-          h("thead", {}, h("tr", {}, h("th", {}, "Factor"), h("th", { class: "num" }, "Weight"), h("th", { class: "num" }, "News"),
-            h("th", { class: "num" }, `${y1} effect`), h("th", { class: "num" }, `${yN}`))), body)),
+          h("thead", {}, h("tr", {}, h("th", {}, "Factor"),
+            h("th", { class: "num tip", title: TIP.weight }, "Weight"),
+            h("th", { class: "num tip", title: TIP.news }, "News"),
+            h("th", { class: "num tip", title: TIP.effect(y1) }, `${y1} effect`),
+            h("th", { class: "num tip", title: TIP.effect(yN) }, `${yN}`))), body)),
         rest.length ? h("details", { class: "note" }, h("summary", {}, `${rest.length} other factors not chosen this time`),
           h("ul", { class: "news-list" }, ...rest.map((i) => h("li", {}, i.name, " ", h("span", { class: "kind " + i.kind }, i.kind === "bill" ? "bill only" : i.kind),
             i.n_articles ? ` · ${i.n_articles} articles` : "")))) : null);
@@ -131,11 +154,12 @@ App.register({
           i.top_news.length ? h("ul", { class: "news-list" }, ...i.top_news.map((n) => h("li", {}, `${n.d} · `,
             n.u ? h("a", { href: n.u, target: "_blank", rel: "noopener" }, n.t) : n.t, ` (${n.s}, ${n.e > 0 ? "up" : n.e < 0 ? "down" : "neutral"})`))) : null));
         const row = h("tr", { class: "clickable", title: "Show the reasoning and the news behind it", onclick: () => { detail.hidden = !detail.hidden; } },
-          h("td", {}, i.name, " ", i.kind === "risk" ? h("span", { class: "kind risk" }, "risk") : null, i.origin === "news" ? h("span", { class: "kind" }, "new") : null),
-          h("td", { class: "num" }, fmt.num(i.weight, 0) + "%"),
-          h("td", { class: "num" }, fmt.num(i.n_articles, 0)),
-          h("td", { class: "num nowrap" }, s1 ? (i.kind === "risk" ? `±${fmt.num(Math.max(s1.up, -s1.lo), 0)}` : `${sign(s1.li)} (${fmt.num(s1.lo, 0)}–${fmt.num(s1.up, 0)})`) : "–"),
-          h("td", { class: "num nowrap" }, sN ? (i.kind === "risk" ? `±${fmt.num(Math.max(sN.up, -sN.lo), 0)}` : sign(sN.li)) : "–"));
+          h("td", {}, i.name, " ", i.kind === "risk" ? h("span", { class: "kind risk tip", title: TIP.risk }, "risk") : null,
+            i.origin === "news" ? h("span", { class: "kind tip", title: TIP.newFactor }, "new") : null),
+          h("td", { class: "num tip", title: `${fmt.num(i.weight, 0)}% of the ${c} weight: 60% from how loudly it features in recent news, 40% from its importance in your 2025 workbook.` }, fmt.num(i.weight, 0) + "%"),
+          h("td", { class: "num tip", title: `${fmt.num(i.n_articles, 0)} news articles linked to this factor in the last ${meta.window_days || 400} days; recent, strong ones count most towards its weight.` }, fmt.num(i.n_articles, 0)),
+          h("td", { class: "num nowrap tip", title: effTip(i, y1, s1) }, effText(i, s1, true)),
+          h("td", { class: "num nowrap tip", title: effTip(i, yN, sN) }, effText(i, sN, false)));
         body.append(row, detail);
       }
     }

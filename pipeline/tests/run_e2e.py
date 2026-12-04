@@ -145,16 +145,24 @@ def main():
         t = time.time()
         cli.main(base + ["sync"] + (["--full"] if a.skip_build else []))
         print(f"== sync ({a.sync}) done in {time.time() - t:.1f}s")
+        if a.sync == "direct" and not a.skip_build:
+            check_dedup(w, base, a.db_url)
     print(f"TOTAL {time.time() - t0:.1f}s")
 
 
 def check_forecast(w: Path):
-    """The forecast run exists, covers every scenario to 2035, has ordered bands and out-of-sample skill rows."""
+    """The forecast run exists, covers every scenario exactly 10 years past the last price, is in real money,
+    has ordered bands and out-of-sample skill rows."""
     runs = sorted((w / "reports" / "forecast").glob("*/forecast_point.parquet"))
     assert runs, "forecast produced no output"
     fp = pd.read_parquet(runs[-1])
     assert set(fp["scenario"]) == {"central", "low_gas", "high_gas", "slow_build", "fast_build", "model_only"}
-    assert str(pd.to_datetime(fp["target_date"]).max().date()) >= "2035-12-31"
+    import json
+    meta = json.loads((runs[-1].parent / "run.json").read_text(encoding="utf-8"))
+    prm = json.loads(meta["params_json"])
+    as_of = pd.Timestamp(prm["as_of"])
+    assert pd.to_datetime(fp["target_date"]).max() == as_of + pd.DateOffset(years=10), "10-year forward look"
+    assert prm["money"] == f"real:{as_of.year}" and "data_health" in prm
     assert (fp["p10"] <= fp["p50"]).all() and (fp["p50"] <= fp["p90"]).all(), "bands must be ordered"
     sk = pd.read_parquet(runs[-1].parent / "forecast_skill.parquet")
     short = sk[sk["model"] == "short"].set_index("horizon_days")
@@ -211,6 +219,41 @@ def check_outlook(w: Path):
     print(syn.round(1).to_string(index=False))
     print(meta["status"])
     print("OUTLOOK CHECKS PASSED")
+
+
+def check_dedup(w: Path, base: list, db_url: str):
+    """A second source lists a REPD site under a slightly different name: the next sync stores it once."""
+    from ukpp import db
+    from ukpp.lake import Lake
+    lake = Lake(w / "lake")
+    path = w / "lake" / "projects" / "project.parquet"
+    pj = pd.read_parquet(path)
+    src = pj[(pj["_src"] == "REPD") & (pj["technology"] == "solar_pv") & pj["capacity_mw"].notna()].iloc[0]
+    dup = src.copy()
+    dup["id"] = int(src["id"]) ^ 0x5A5A5A5A
+    dup["name"] = f"{src['name']} solar farm"
+    dup["_src"] = "GEM_SOLAR"
+    dup["source_record_id"] = "E2E-DUP"
+    pj = pd.concat([pj, dup.to_frame().T.astype(pj.dtypes.to_dict())], ignore_index=True)
+    pj.to_parquet(path, index=False)
+    st = lake.state()
+    st["touched_projects"] = ["GEM_SOLAR"]
+    lake.save_state(st)
+    conn = db.connect(db_url)
+
+    def one(sql, args=()):
+        with conn.cursor() as cur:
+            cur.execute(sql, args)
+            return cur.fetchone()
+    before = one("SELECT COUNT(*) FROM project")[0]
+    cli.main(base + ["sync"])
+    conn.commit()
+    assert one("SELECT COUNT(*) FROM project WHERE id=%s", (int(dup["id"]),))[0] == 0, "duplicate stored"
+    assert one("SELECT COUNT(*) FROM project")[0] == before, "project count changed"
+    row = one("SELECT value_text FROM project_attribute WHERE project_id=%s AND attr_key='also_listed_as'", (int(src["id"]),))
+    assert row and "E2E-DUP" in row[0], row
+    conn.close()
+    print("[ok] dedup: a near-duplicate from another source is merged into the REPD record at sync")
 
 
 def check(w: Path):

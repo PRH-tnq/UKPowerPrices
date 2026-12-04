@@ -56,8 +56,24 @@ reserves in tracked fields. Use the country file in `inbox/reserves` for nationa
 ### Source precedence (avoiding double counting)
 
 Several sources describe the same assets. Capacity rollups use one source per (country, technology group):
-paid feed > REPD (GB) / EIA-860 (US) > individual GEM tracker > GEM Integrated Power Tracker. The Projects
-page shows every record; the Capacity page applies precedence.
+paid feed > REPD (GB) / EIA-860 (US) > individual GEM tracker > GEM Integrated Power Tracker.
+
+### One record per project (de-duplication)
+
+The same asset often appears in two sources under a slightly different name ("Larks Green Solar Farm" in REPD,
+"Larks Green solar farm" in GEM) or a different one ("Cleve Hill Solar Project" / "Project Fortress solar farm").
+`ukpp/projects/dedup.py` finds these: same country and technology group, and either the same site (within
+0.5 km) and size (within 3%), or a similar name after removing generic words (similarity 0.85+) and size within
+5% within 10 km, or the same name within 2 km where one size is missing. Records commissioned more than two years
+apart are never merged, nor are oil and gas fields, pipelines or LNG terminals (their sources split them by
+province or segment on purpose), nor two EIA-860 plant codes. A merged project holds at most one record per
+source, so separate phases stay separate.
+
+The lake keeps every source's rows. At sync the merges are applied: the preferred source's record is kept (order
+above), the others' dates and attributes move onto it under their own source, its empty fields are filled from
+them, and an `also_listed_as` attribute names each merged record. `python -m ukpp dedup-projects --report
+merges.csv` lists the merges for review. First run on the real data: 18,826 records merged (about 5,400 in GB,
+mostly GEM solar and wind entries already in REPD), 262,891 records becoming 244,065 projects.
 
 ### Adding a paid feed later
 

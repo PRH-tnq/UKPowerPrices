@@ -101,7 +101,8 @@ def run(cfg, lake, force: bool = False) -> dict:
         add_values("UKPP", sc, m.index.to_timestamp(), m.values, f"real:{ref_year}", "M")
     add_model("UKPP", "UKPP central (this system)", "own",
               notes=f"forecast of {fmeta['started_at'][:10]} from prices to {as_of.date()}; low/high = average 10%/90% band")
-    ukpp_ann = _annual_from_daily(pd.concat([act[act.index.year == ref_year], cen["p50"]]))
+    s_c = pd.concat([act[act.index.year == ref_year], cen["p50"]])
+    ukpp_ann = _annual_from_daily(s_c)[s_c.groupby(s_c.index.year).size() >= 300]   # whole years only
     # UKPP without the live PESTEL adjustment (forecast scenario model_only), for comparison
     mo = fp[fp["scenario"] == "model_only"].set_index("target_date").sort_index()["p50"]
     if len(mo) and params.get("pestel", {}).get("included"):

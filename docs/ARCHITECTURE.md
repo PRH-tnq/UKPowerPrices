@@ -54,7 +54,8 @@ config.py         config.toml loading           ids.py        deterministic ids
 registry.py       sources + series definitions  lake.py       parquet working store + change tracking
 http.py           retries, rate limiting        runlog.py     job log (console, file, ingest_log)
 fetchers/         elexon, fred, openmeteo, eia, files (manual CSV/ONS), derived
-projects/         normalise (tech/status/geo/date mapping, Collector), repd, gem, eia860, rollup, reserves
+projects/         normalise (tech/status/geo/date mapping, Collector), repd, gem, eia860, rollup, reserves,
+                  dedup (one record per project across sources; applied at sync)
 analysis/         timing (point-in-time dates), correlate (scan, rolling), granger (forecasting tests)
 forecast/         short (1-90 day ridge), fundamentals (monthly gas/low-carbon model), pipeline_build, run
 news/             store, sources, label (Claude), features

@@ -2,7 +2,7 @@
 
     price_m = a + b*gas_m + c*lowcarbon_m + d*gas_m*lowcarbon_m + seasonal terms + e_m
 
-gas_m        monthly mean SAP (GBP/MWh thermal)
+price_m, gas_m  monthly means in real GBP of the forecast year (ONS CPI); gas = SAP (GBP/MWh thermal)
 lowcarbon_m  share of GB generation from wind, solar and nuclear (metered wind and nuclear from Elexon, plus
              NESO's embedded wind and solar estimates when they are in the lake)
 The interaction lets cheap low-carbon supply matter more when gas is expensive (it displaces gas plants).
@@ -34,8 +34,12 @@ SCENARIOS = {
 MW_TO_GWH_DAY = 24 / 1000
 
 
-def monthly_inputs(lake) -> pd.DataFrame:
-    """Monthly price, gas, generation shares and capacities from the lake (as published, not shifted)."""
+def monthly_inputs(lake, real_year: int | None = None) -> pd.DataFrame:
+    """Monthly price, gas, generation shares and capacities from the lake (as published, not shifted).
+
+    With `real_year`, price and gas are converted to real GBP of that year with ONS CPI (outlook/basis.py), so the
+    model, the gas mean reversion and the forecast are all in one year's money. Fitting nominal history and calling
+    the result 'today's money' would understate every older month and pull the long-run gas level down."""
     codes = ["UK.POWER.MID.BASE", "UK.GAS.SAP.GBPMWH", "UK.GEN.WIND", "UK.GEN.NUCLEAR", "UK.GEN.TOTAL",
              "UK.NESO.EMBEDDED.WIND", "UK.NESO.EMBEDDED.SOLAR", "CAP.OPER.WIND_ALL.GBR", "CAP.OPER.SOLAR.GBR",
              "CAP.OPER.NUCLEAR.GBR"]
@@ -50,6 +54,12 @@ def monthly_inputs(lake) -> pd.DataFrame:
     out = pd.DataFrame(index=m.index)
     out["price"] = m["UK.POWER.MID.BASE"].where(cnt >= 20)
     out["gas"] = m.get("UK.GAS.SAP.GBPMWH")
+    if real_year is not None:
+        from ..outlook.basis import Deflator
+        f = Deflator.from_lake(lake).to_real(np.ones(len(m)), m.index, "nominal", real_year).values
+        out["deflator"] = f
+        out["price"] = out["price"] * f
+        out["gas"] = out["gas"] * f
     emb_w = m.get("UK.NESO.EMBEDDED.WIND", pd.Series(np.nan, index=m.index)) * MW_TO_GWH_DAY
     emb_s = m.get("UK.NESO.EMBEDDED.SOLAR", pd.Series(np.nan, index=m.index)) * MW_TO_GWH_DAY
     has_emb = emb_w.notna() & emb_s.notna()

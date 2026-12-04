@@ -5,8 +5,8 @@
     after day 90  fundamentals (fundamentals.py), daily values = monthly value x weekday pattern
 
 Writes reports/forecast/<run>/ (forecast_point, forecast_skill, forecast_driver parquet + run.json and a CSV
-per scenario) and queues it for `ukpp sync`. The forecast always runs to at least `default_end` so the portal
-can show any end date up to then; `--to` only sets what is printed.
+per scenario) and queues it for `ukpp sync`. The forecast always looks `horizon_years` (10) ahead of the last price,
+so the horizon moves forward with each run; `--to` can extend it further.
 """
 from __future__ import annotations
 
@@ -25,6 +25,7 @@ from . import pipeline_build as PB
 from . import short as S
 
 BLEND = (45, 90)
+HORIZON_YEARS = 10
 
 
 def _clean(o):
@@ -53,19 +54,35 @@ def _weekday_factor(panel: pd.DataFrame) -> pd.Series:
     return f / f.mean()
 
 
+def data_health(lake, t0: pd.Timestamp, max_age_days: int = 7) -> dict:
+    """Short-term drivers that are missing from the lake or older than `max_age_days` at the forecast date.
+
+    The models fill a stale driver with its average, so a feed that stops does not break the forecast - it quietly
+    removes that driver's information. This makes the loss visible (run summary, portal, report)."""
+    codes = [c for c in S.DRIVERS if not c.startswith("NEWS.")]
+    d = lake.read_daily(codes=codes)
+    last = pd.to_datetime(d["obs_date"]).groupby(d["series_code"]).max() if len(d) else pd.Series(dtype="datetime64[ns]")
+    missing = [c for c in codes if c not in last.index]
+    stale = {c: int((t0 - last[c]).days) for c in last.index if (t0 - last[c]).days > max_age_days}
+    return {"missing": missing, "stale_days": dict(sorted(stale.items(), key=lambda x: -x[1])), "max_age_days": max_age_days}
+
+
 def run(cfg, lake, end: date | None = None, demand_growth: float | None = None) -> tuple[str, pd.DataFrame]:
     from ..analysis.correlate import build_panel
     warnings.simplefilter("ignore")
     started = datetime.utcnow()
-    default_end = pd.Timestamp(cfg.get("forecast", "default_end", default="2035-12-31"))
-    end = max(pd.Timestamp(end), default_end) if end else default_end
+    years = int(cfg.get("forecast", "horizon_years", default=HORIZON_YEARS))
     g = float(demand_growth if demand_growth is not None else cfg.get("forecast", "demand_growth", default=0.01))
 
     panel, _ = build_panel(lake, start=cfg.uk_power_start, target=S.TARGET)
     y = panel[S.TARGET].dropna()
     t0 = y.index.max()
+    # a forward look of `horizon_years` (10) from the last price; --to only extends it
+    end = max(pd.Timestamp(end), t0 + pd.DateOffset(years=years)) if end else t0 + pd.DateOffset(years=years)
     days = pd.date_range(t0 + pd.Timedelta(days=1), end, freq="D")
     h = (days - t0).days.values
+
+    health = data_health(lake, t0)
 
     # ---- short-term
     oos, _ = S.walk_forward(panel)
@@ -75,7 +92,7 @@ def run(cfg, lake, end: date | None = None, demand_growth: float | None = None) 
     short_q = {q: np.interp(np.minimum(h, hs.max()), hs, now[q].values) for q in ("p10", "p50", "p90")}
 
     # ---- long-term
-    mdf = F.monthly_inputs(lake)
+    mdf = F.monthly_inputs(lake, real_year=t0.year)     # real GBP of the forecast year, like the output
     model = F.fit(mdf)
     bt = F.backtest(mdf)
     months = pd.date_range(t0.to_period("M").to_timestamp(), end.to_period("M").to_timestamp(), freq="MS")
@@ -158,9 +175,17 @@ def run(cfg, lake, end: date | None = None, demand_growth: float | None = None) 
                f"+7d {at(7)}, +30d {at(30)}, +1y {at(365)}. Annual central averages: "
                + ", ".join(f"{k} {v:.0f}" for k, v in yearly.head(6).items())
                + f". Short-term skill vs no-change: 7d {s7:+.0%}, 30d {s30:+.0%}. Long model R2 {model['r2']:.2f} on "
-               f"{model['n']} months; gas long-run level {model['gas_long_run']:.0f} GBP/MWh(th).")
-    params = {"method": "hybrid v1: direct ridge 1-90d + monthly fundamentals with simulated gas and capacity pipeline",
+               f"{model['n']} months; gas long-run level {model['gas_long_run']:.0f} GBP/MWh(th), real {t0.year} money.")
+    if health["missing"] or health["stale_days"]:
+        parts = []
+        if health["stale_days"]:
+            parts.append("stale: " + ", ".join(f"{c} ({n} days)" for c, n in list(health["stale_days"].items())[:8]))
+        if health["missing"]:
+            parts.append("no data: " + ", ".join(health["missing"]))
+        summary += " Short-term inputs " + "; ".join(parts) + " - the model uses their average instead."
+    params = {"method": "hybrid v1.1: direct ridge 1-90d + monthly fundamentals (real terms) with simulated gas and capacity pipeline",
               "blend_days": BLEND, "demand_growth": g, "end": str(end.date()), "as_of": str(t0.date()),
+              "horizon_years": years, "money": f"real:{t0.year}", "data_health": health,
               "fundamentals": {k: (v.round(4).to_dict() if hasattr(v, "round") and hasattr(v, "to_dict") else v)
                                for k, v in model.items() if k in ("params", "r2", "n", "phi_e", "sd_e", "phi_g", "sd_g",
                                                                   "gas_long_run", "last_gas", "sample")},

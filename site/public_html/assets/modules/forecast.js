@@ -55,8 +55,9 @@ App.register({
 
     const dateIn = h("input", { type: "date", value: st.to, min: latest.range.first, max: maxDate, "aria-label": "Forecast end date",
       onchange: (e) => { if (e.target.value) { st.to = e.target.value > maxDate ? maxDate : e.target.value; load(); } } });
-    const quick = App.seg([["1", "1 yr"], ["2", "2 yr"], ["5", "5 yr"], ["max", "To " + maxDate.slice(0, 4)]], "",
-      (v) => { st.to = v === "max" ? maxDate : (addYears(+v) < maxDate ? addYears(+v) : maxDate); dateIn.value = st.to; load(); });
+    // the forecast looks 10 years ahead of its last price, so "10 yr" is the whole horizon
+    const quick = App.seg([["1", "1 yr"], ["2", "2 yr"], ["5", "5 yr"], ["10", "10 yr"]], "",
+      (v) => { st.to = addYears(+v) < maxDate ? addYears(+v) : maxDate; dateIn.value = st.to; load(); });
     const cmp = h("input", { type: "checkbox", checked: st.compare, onchange: (e) => { st.compare = e.target.checked; load(); } });
     const oth = h("input", { type: "checkbox", checked: st.others, onchange: (e) => { st.others = e.target.checked; load(); } });
     const chartEl = h("div", { class: "chart-box tall" });
@@ -80,7 +81,8 @@ App.register({
             oth, " Other forecasts"),
           M.toggle(),
           h("span", { class: "spacer" }),
-          h("div", { class: "field" }, "Data", h("div", { class: "btn-row" }, App.refreshButton(), App.snapshotButton()))),
+          h("div", { class: "field" }, "Data", h("div", { class: "btn-row" }, App.refreshButton(), App.snapshotButton(),
+            h("a", { class: "btn small", href: "#/report", title: "A printable report: market, models, statistics, drivers, projects, PESTEL and the 1-10 year forecast" }, "Produce report")))),
         h("p", { class: "note" }, `Forecast made ${fmt.date(run.started_at)} from prices to ${fmt.date(run.as_of)}. `, run.summary || "")),
       headline,
       h("div", { class: "panel" }, h("div", { class: "panel-head" }, h("h2", {}, `GB baseload price (${M.perMWh()})`),

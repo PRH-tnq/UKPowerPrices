@@ -197,7 +197,17 @@ def run(cfg, lake, full: bool = False, analysis_dir=None) -> dict:
         # projects: replace each touched source wholesale
         src_touched = list(projects["_src"].unique()) if (full and not projects.empty) else \
             (st.get("touched_projects") or [])
-        if src_touched and not projects.empty:
+        dedup_new = None
+        old_path = lake.root / "projects" / "dedup_synced.parquet"
+        if (src_touched or not old_path.exists()) and not projects.empty:
+            # merge records that are the same project (dedup.py); resend every source on either side of a
+            # merge that involves a touched source, or of a merge that has appeared or gone since the last sync
+            from .projects import dedup
+            dedup_new = dedup.find_duplicates(projects, milestones)
+            dedup_old = pd.read_parquet(old_path) if old_path.exists() else pd.DataFrame(columns=dedup.MAP_COLS)
+            src_touched = sorted(dedup.affected_sources(set(src_touched), dedup_new, dedup_old))
+            projects, milestones, attributes = dedup.apply(projects, milestones, attributes, dedup_new, registry.SOURCE_ID)
+            stats["project_merged"] = len(dedup_new)
             ids = [registry.SOURCE_ID[s] for s in src_touched if s in registry.SOURCE_ID]
             stats["project_deleted"] = sink.delete_in("project", "primary_source_id", ids)
             p = projects[projects["_src"].isin(src_touched)]
@@ -241,6 +251,8 @@ def run(cfg, lake, full: bool = False, analysis_dir=None) -> dict:
     finally:
         sink.close()
 
+    if dedup_new is not None:                       # the merges the database now reflects
+        dedup_new.to_parquet(lake.root / "projects" / "dedup_synced.parquet", index=False)
     st = lake.state()
     st["touched"] = {}
     st["touched_projects"] = []

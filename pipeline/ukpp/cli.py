@@ -6,6 +6,7 @@ Typical first run (on the PC):
     python -m ukpp fetch                # full price history (first run takes a few hours)
     python -m ukpp import-files         # manual CSVs (SAP, carbon, TTF, Ofgem cap)
     python -m ukpp load-projects        # REPD, GEM, EIA-860 files from data/inbox
+    python -m ukpp dedup-projects       # list projects recorded twice (sync merges them)
     python -m ukpp rollup               # daily capacity series
     python -m ukpp derive               # derived series (Brent in GBP, spark spread)
     python -m ukpp correlate            # correlation scan vs UK power
@@ -167,6 +168,17 @@ def cmd_load_projects(args):
             j["rows"] += mod.load(lake, cfg) or 0
 
 
+def cmd_dedup_projects(args):
+    cfg, lake, _ = _ctx(args)
+    from .projects import dedup
+    with runlog.job("projects_dedup", registry.SOURCE_ID["DERIVED"]) as j:
+        mp = dedup.run(lake, getattr(args, "report", None))
+        j["rows"] += len(mp)
+    if len(mp):
+        print(f"{len(mp)} duplicate records fold into {mp['keep_id'].nunique()} projects; applied at the next sync")
+        print(mp.groupby(["dup_src", "keep_src"]).size().sort_values(ascending=False).head(12).to_string())
+
+
 def cmd_reserves(args):
     cfg, lake, _ = _ctx(args)
     from .projects import reserves
@@ -234,9 +246,12 @@ def cmd_forecast(args):
     cfg, lake, _ = _ctx(args)
     from .forecast import run as frun
     end = date.fromisoformat(args.to) if args.to else None
+    out, fp = None, None
     with runlog.job("forecast", registry.SOURCE_ID["DERIVED"]) as j:
         out, fp = frun.run(cfg, lake, end=end, demand_growth=args.demand_growth)
         j["rows"] += len(fp)
+    if fp is None:                                  # the failure is already in the log
+        return
     import pandas as pd
     to = pd.Timestamp(args.to) if args.to else pd.Timestamp.today() + pd.DateOffset(years=2)
     c = fp[(fp["scenario"] == "central") & (pd.to_datetime(fp["target_date"]) <= to)].copy()
@@ -332,9 +347,17 @@ def cmd_refresh(args):
         step["status"] = "running"
         save()
         t0 = _t.time()
+        n_jobs = len(runlog.entries())
         try:
             fns[step["name"]](args)
-            step["status"] = "ok"
+            # jobs record their own failures and carry on, so look at what this step's jobs reported
+            done = runlog.entries().iloc[n_jobs:] if len(runlog.entries()) > n_jobs else None
+            bad = done[done["status"] == "error"] if done is not None else None
+            if bad is not None and len(bad):
+                step["status"] = "warn"
+                step["error"] = "; ".join(f"{r.job}: {str(r.message)[:160]}" for r in bad.itertuples())[:600]
+            else:
+                step["status"] = "ok"
         except BaseException as e:                 # keep going: one feed failing must not stop the rest
             step["status"] = "error"
             step["error"] = f"{type(e).__name__}: {str(e)[:300]}"
@@ -344,8 +367,9 @@ def cmd_refresh(args):
         save()
     st["state"] = "error" if failed else "ok"
     st["finished_ts"] = now()
+    warned = [x["name"] for x in st["steps"] if x["status"] == "warn"]
     st["message"] = (f"Finished with errors in: {', '.join(failed)} (details in data/reports/logs/pipeline.log)"
-                     if failed else "All feeds updated")
+                     if failed else f"Updated; some jobs failed in: {', '.join(warned)}" if warned else "All feeds updated")
     save()
     if failed:
         sys.exit(1)
@@ -430,6 +454,8 @@ def main(argv=None):
     p.add_argument("--since", help="YYYY-MM-DD"); p.set_defaults(fn=cmd_fetch)
     sp.add_parser("import-files").set_defaults(fn=cmd_import_files)
     p = sp.add_parser("load-projects"); p.add_argument("--only", help="repd,gem,eia860"); p.set_defaults(fn=cmd_load_projects)
+    p = sp.add_parser("dedup-projects", help="find projects recorded twice (merged at the next sync)")
+    p.add_argument("--report", help="also write the merges to this CSV"); p.set_defaults(fn=cmd_dedup_projects)
     sp.add_parser("reserves").set_defaults(fn=cmd_reserves)
     sp.add_parser("rollup").set_defaults(fn=cmd_rollup)
     sp.add_parser("derive").set_defaults(fn=cmd_derive)
@@ -446,7 +472,7 @@ def main(argv=None):
     p.add_argument("--with-correlate", action="store_true", help="also re-run the correlation scan (about 4 minutes)")
     p.set_defaults(fn=cmd_refresh)
     p = sp.add_parser("forecast", help="forecast GB baseload prices (hybrid model, five scenarios)")
-    p.add_argument("--to", help="print the forecast to this date (YYYY-MM-DD); runs to 2035 at least")
+    p.add_argument("--to", help="print the forecast to this date (YYYY-MM-DD); it always runs 10 years ahead")
     p.add_argument("--demand-growth", type=float, help="electricity demand growth per year (default 0.01)")
     p.set_defaults(fn=cmd_forecast)
     p = sp.add_parser("pestel", help="update the PESTEL analysis from the news (weights, factors, scores)")
