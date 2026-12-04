@@ -45,6 +45,14 @@ def main():
     assert (sk2["skill"] < 0.05).all(), "no skill may be claimed on a random walk"
     assert sk2["coverage80"].between(0.72, 0.88).all(), "the 10-90% band should hold about 80%"
     print("[ok] short-term forecaster: finds a planted lead, claims nothing on a random walk, bands hold ~80%")
+    # EU storage enters as a level and a year-on-year gap, using only past values
+    p = panel(n=800)
+    p["EU.GAS.STORAGE.FULL.EU"] = 50 + 40 * np.sin(2 * np.pi * np.arange(800) / 365.25)
+    f = short.features(p)
+    assert f["eu_storage_full_level"].iloc[500] == p["EU.GAS.STORAGE.FULL.EU"].iloc[500]
+    assert abs(f["eu_storage_full_yoy"].iloc[500] - (p["EU.GAS.STORAGE.FULL.EU"].iloc[500] - p["EU.GAS.STORAGE.FULL.EU"].iloc[136])) < 1e-9
+    assert f["eu_storage_full_yoy"].iloc[:364].isna().all()
+    print("[ok] short-term forecaster: EU storage level and year-on-year features")
 
 
 if __name__ == "__main__":

@@ -1,5 +1,21 @@
 # Build log
 
+## GB gas storage after Brexit; EU storage level in the short-term model (4 Dec 2026)
+
+* The GB storage series stopped on 30 Dec 2020: AGSI+ moved the UK from "GB" (EU) to "GB*" (non-EU) and the
+  fetch only asked for "GB". It now asks for both and joins them into one GB series. Coverage is the AGSI+
+  reporting sites only: Stublach, Holford and Humbly Grove after Feb 2021 (Hornsea and Aldbrough stopped
+  reporting), never Rough. National Gas storage entry/exit covers all sites but is only complete from Nov 2021.
+* Does storage move the GB power price? Tested out of sample in the short-term model, origin by origin:
+  - EU storage fullness as a level and as the gap to a year earlier (the model had only its 30-day changes):
+    MAE lower by 4-5% at 7, 14 and 60 days, 11% at 90 days (skill -4% to +7%), unchanged at 30 days; better in
+    both 2018-21 and 2022-26; band coverage unchanged (77-79%). Added (`short.LEVEL_DRIVERS`).
+  - GB fullness (AGSI+, 2018-20) on top of that: +9% at 30 days, -7/-8% at 60/90, none significant. Not added.
+  - GB storage flows (National Gas, 2022-26): no gain. Not added. GB storage is small (about 3 bcm, under two
+    weeks of winter demand) and the GB gas price follows the European and LNG market, so this fits.
+* Found on the way: drivers with less than 60% history in a training window are dropped (`short._prepare`), so
+  series that start in late 2021 (National Gas flows) barely enter the model. Left as is; worth revisiting.
+
 ## Build-out realism, served low-carbon share, card explanations (4 Dec 2026)
 
 * History check (REPD, GB): recent consents are built far less than the 2010-18 cohort the model used

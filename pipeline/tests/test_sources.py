@@ -159,10 +159,39 @@ def agsi_routes(req):
 
 def check_agsi():
     lake = lake_tmp()
-    n = agsi.fetch(FakeHttp(agsi_routes), lake, "KEY", date(2026, 11, 1), date(2026, 11, 4))
+    http = FakeHttp(agsi_routes)
+    n = agsi.fetch(http, lake, "KEY", date(2026, 11, 1), date(2026, 11, 4))
     d = lake.read_daily(codes=[agsi.code("EU", "full")])
     assert len(d) == 4 and d["value"].max() == 84.0, d
+    gb = [c[2]["country"] for c in http.calls if c[2].get("country", "").lower() == "gb" or c[2].get("country") == "GB*"]
+    assert gb and set(gb) == {"GB*"}, gb          # after Brexit the UK is only listed as GB*
+    assert len(lake.read_daily(codes=[agsi.code("GB", "full")])) == 4
     print(f"[ok] GIE AGSI+: paging and blank values handled ({n} rows over 4 areas)")
+
+
+def agsi_gb_routes(req):
+    _, url, params, _ = req
+    if params.get("country") not in ("gb", "GB*"):
+        return {"last_page": 1, "data": []}
+    assert params["page"] == 1
+    if params["country"] == "gb":           # pre-Brexit listing ends 2020-12-30
+        assert params["to"] <= "2020-12-30", params
+        days = pd.date_range(params["from"], "2020-12-30")
+    else:
+        assert params["from"] >= "2020-12-31", params
+        days = pd.date_range(params["from"], params["to"])
+    return {"last_page": 1, "data": [{"gasDayStart": d.strftime("%Y-%m-%d"), "full": "70", "gasInStorage": "10",
+                                      "netWithdrawal": "1"} for d in days]}
+
+
+def check_agsi_gb_join():
+    """GB before Brexit (country=gb) and after (country=GB*) are joined into one series without a gap."""
+    lake = lake_tmp()
+    http = FakeHttp(agsi_gb_routes)
+    agsi.fetch(http, lake, "KEY", date(2020, 12, 25), date(2021, 1, 5))
+    d = lake.read_daily(codes=[agsi.code("GB", "full")]).sort_values("obs_date")
+    assert len(d) == 12 and d["obs_date"].diff().dt.days.dropna().eq(1).all(), d
+    print("[ok] GIE AGSI+: GB (pre-Brexit) and GB* (post-Brexit) joined into one GB series")
 
 
 if __name__ == "__main__":
@@ -170,4 +199,5 @@ if __name__ == "__main__":
     check_neso()
     check_entsoe()
     check_agsi()
+    check_agsi_gb_join()
     print("all source checks passed")

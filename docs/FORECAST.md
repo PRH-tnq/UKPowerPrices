@@ -8,7 +8,7 @@ band, five scenarios, the assumptions behind them and how accurate the method ha
 
 | Horizon | Model | Inputs |
 |---|---|---|
-| 1–45 days | Short-term: one ridge regression per horizon (1, 2, 3, 5, 7, 10, 14, 21, 30, 45, 60, 90 days) predicting the price change | Recent prices; gas (SAP); wind; demand; interconnector flows; nuclear output; European day-ahead prices; gas storage and flows; Brent; GBP/EUR; news features; the target day's weekday, season and holidays; **the weather forecast for the target day** (up to 7 days ahead) |
+| 1–45 days | Short-term: one ridge regression per horizon (1, 2, 3, 5, 7, 10, 14, 21, 30, 45, 60, 90 days) predicting the price change | Recent prices; gas (SAP); wind; demand; interconnector flows; nuclear output; European day-ahead prices; gas storage and flows (EU storage fullness also as a level and against a year earlier, which cut 90-day errors by 11%); Brent; GBP/EUR; news features; the target day's weekday, season and holidays; **the weather forecast for the target day** (up to 7 days ahead) |
 | 45–90 days | Linear blend from the short-term to the long-term model | |
 | 90 days + | Long-term: the **hourly residual-demand model** (or the monthly regression; see below), simulated 2,000 times | Gas follows the **forward curve**, then reverts to its recent real average; **carbon** (UK ETS + Carbon Price Support); wind, solar (incl. **rooftop**), nuclear and **battery** capacity from the project pipeline; demand from **NESO FES** |
 

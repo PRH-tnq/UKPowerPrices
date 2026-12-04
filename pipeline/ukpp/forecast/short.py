@@ -35,6 +35,12 @@ MIN_TRAIN_DAYS = 730
 BAND_DAYS = 1095            # the 10-90% band uses the last three years of out-of-sample errors
 CAL_DAYS = 730              # ...scaled so it would have held 80% of the last two years' outcomes
 CAL_LIMITS = (0.85, 2.0)
+# Drivers whose level matters, not only its recent change: EU gas storage fullness (%) and how far it is above or
+# below the same day a year earlier. Tested out of sample on 4 Dec 2026 (2018-2026, origin by origin against the
+# model without them): MAE lower by 4-5% at 7, 14 and 60 days, 11% at 90 days, unchanged at 30 days; better in
+# both 2018-21 and 2022-26. GB storage was tested the same way and left out: AGSI+ GB fullness (2018-20) gave
+# mixed, insignificant changes once EU fullness was in, and National Gas storage flows (2022-26) none.
+LEVEL_DRIVERS = {"EU.GAS.STORAGE.FULL.EU": "eu_storage_full"}
 
 
 def features(panel: pd.DataFrame) -> pd.DataFrame:
@@ -62,6 +68,9 @@ def features(panel: pd.DataFrame) -> pd.DataFrame:
             f["spark_gap"] = y - 2.0 * s          # price vs a typical gas plant's fuel cost
         if c.startswith("NEWS."):
             f[f"{k}_level"] = s
+        if c in LEVEL_DRIVERS:
+            f[f"{LEVEL_DRIVERS[c]}_level"] = s
+            f[f"{LEVEL_DRIVERS[c]}_yoy"] = s - s.shift(364)
     return f
 
 

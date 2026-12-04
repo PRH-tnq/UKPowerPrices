@@ -7,7 +7,15 @@ config.toml [api_keys] gie = "...". Without a key this job is skipped.
     GET https://agsi.gie.eu/api?country=de&from=…                                       (one country)
 
 Series (per gas day): EU storage fullness (%) and stock (TWh), net withdrawal (GWh/d); the same for
-Germany and the Netherlands; GB fullness (GB before Brexit, GB* after, joined into one series).
+Germany and the Netherlands, and GB. AGSI+ lists the UK twice: "GB" (EU, pre-Brexit, up to 2020-12-30) and
+"GB*" (non-EU, post-Brexit, from 2020-12-31). The two are joined into one GB series (`GB_SEGMENTS`).
+
+GB coverage is partial and changed at the join: before 2021 the GB figures cover Hornsea (Atwick), Aldbrough,
+Stublach, Holford and Humbly Grove; after 2 Feb 2021 only Stublach, Holford and Humbly Grove report (about
+1 bcm). Rough, the largest GB store (about half of GB capacity), has never reported to AGSI+. So the GB
+fullness is the fullness of the reporting sites, not of all GB storage; GB stock (TWh) drops in Feb 2021
+because two sites stopped reporting, not because gas was withdrawn. National Gas storage entry/exit flows
+(nationalgas.py, UK.GAS.STORAGE.IN/OUT) cover every site including Rough.
 Published once a day for the previous gas day, so treated as known one day later (timing.py).
 The API allows 60 calls a minute; this fetch makes about one call per 300 days of history per area.
 """
@@ -29,8 +37,11 @@ AREAS = {
     "EU": ({"type": "eu"}, "EU"),
     "DE": ({"country": "de"}, "Germany"),
     "NL": ({"country": "nl"}, "Netherlands"),
-    "GB": ({"country": "gb"}, "GB"),
+    "GB": ({"country": "gb"}, "GB (AGSI+ reporting sites, excl. Rough)"),
 }
+# GB is fetched in two segments joined into one series: (query params, first day, last day)
+GB_SEGMENTS = [({"country": "gb"}, START, date(2020, 12, 30)),
+               ({"country": "GB*"}, date(2020, 12, 31), None)]
 FIELDS = {"full": ("FULL", "gas storage fullness", "%"),
           "gasInStorage": ("STOCK", "gas in storage", "TWh"),
           "netWithdrawal": ("NETWD", "gas storage net withdrawal", "GWh/d")}
@@ -87,12 +98,19 @@ def fetch(http, lake, key: str, start: date, end: date) -> int:
         last = lake.last_date(code(area, "full"))
         d0 = max(start, START, last - timedelta(days=10)) if last else max(start, START)
         frames = []
-        try:
-            for js in _pages(http, key, params, d0, end):
-                frames.append(parse(js, area))
-        except Exception as e:
-            log.warning("GIE AGSI+ %s: %s", area, str(e)[:200])
+        segments = GB_SEGMENTS if area == "GB" else [(params, START, None)]
+        for seg_params, s0, s1 in segments:
+            a, b = max(d0, s0), min(end, s1) if s1 else end
+            if a > b:
+                continue
+            try:
+                for js in _pages(http, key, seg_params, a, b):
+                    frames.append(parse(js, area))
+            except Exception as e:
+                log.warning("GIE AGSI+ %s %s: %s", area, seg_params, str(e)[:200])
         df = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+        if area == "GB" and end > GB_SEGMENTS[1][1] and not (len(df) and (df["obs_date"] > pd.Timestamp(GB_SEGMENTS[0][2])).any()):
+            log.warning("GIE AGSI+ GB: no post-Brexit (GB*) rows returned; GB storage stays at its last date")
         n = lake.write_daily(df) if len(df) else 0
         log.info("GIE AGSI+ %-3s %6d rows", area, n)
         total += n
@@ -107,4 +125,12 @@ def probe(http, key: str):
     full = df[df["series_code"] == code("EU", "full")].sort_values("obs_date")
     if full.empty:
         return "empty", "no EU storage rows for the last week"
-    return "ok", f"EU storage {full['value'].iloc[-1]:.1f}% full on {full['obs_date'].iloc[-1].date()}"
+    msg = f"EU storage {full['value'].iloc[-1]:.1f}% full on {full['obs_date'].iloc[-1].date()}"
+    try:
+        g = parse(next(_pages(http, key, GB_SEGMENTS[1][0], date.today() - timedelta(days=7), date.today())), "GB")
+        g = g[g["series_code"] == code("GB", "full")].sort_values("obs_date")
+        msg += (f"; GB (GB*) {g['value'].iloc[-1]:.1f}% on {g['obs_date'].iloc[-1].date()}" if len(g)
+                else "; GB (GB*) returned nothing")
+    except Exception as e:
+        msg += f"; GB (GB*) failed: {str(e)[:80]}"
+    return "ok", msg
