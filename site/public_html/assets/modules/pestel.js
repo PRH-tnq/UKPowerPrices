@@ -48,7 +48,6 @@ App.register({
       risk: "Risk factor: adds uncertainty (shocks, volatility, weather) rather than shifting the central price. Its range widens the forecast's 10-90% band.",
       newFactor: "Added because the news kept naming a driver that was not in the catalogue.",
     };
-    const scoredBy = (m) => (m && m !== "rules" ? "scored by the UKPP model (AI-assisted)" : "scored by rules (no Anthropic key)");
 
     // ---- header
     const runSel = d.runs.length > 1 ? App.select(d.runs.map((r) => [String(r.id), `${fmt.date(r.created_at)} ${r.created_at.slice(11, 16)}${r.id === d.runs[0].id ? " (latest)" : ""}`]),
@@ -57,7 +56,7 @@ App.register({
     view.append(actions,
       h("div", { class: "panel" },
         h("div", { class: "toolbar" }, h("strong", {}, `PESTEL analysis of ${fmt.date(run.as_of)}`),
-          h("span", { class: "muted small" }, `${meta.n_selected} factors chosen from ${meta.n_catalogue} · ${fmt.num(meta.n_articles, 0)} news articles weighed · ${scoredBy(meta.method)}`
+          h("span", { class: "muted small" }, `${meta.n_selected} factors chosen from ${meta.n_catalogue} · ${fmt.num(meta.n_articles, 0)} news articles weighed`
             + (meta.rescored && meta.rescored.length ? ` · rescored today: ${meta.rescored.join(", ")}` : " · scores carried forward (no material new news)")),
           h("span", { class: "spacer" }), runSel ? h("label", { class: "field" }, "Run", runSel) : null),
         h("p", {}, `PESTEL factors not in UKPP's own model change its forecast by `,
@@ -148,9 +147,9 @@ App.register({
       for (const i of sel) {
         const s1 = (scores[i.item_key] || {})[y1], sN = (scores[i.item_key] || {})[yN];
         const detail = h("tr", { class: "detail", hidden: true }, h("td", { colspan: 5 },
-          i.rationale ? h("p", { class: "small" }, i.rationale) : null,
+          i.rationale ? h("p", { class: "small" }, App.cleanText(i.rationale)) : null,
           h("p", { class: "muted small" }, [`kind: ${i.kind}`, i.covers ? `UKPP already covers: ${i.covers}` : null, i.origin ? `from: ${i.origin}` : null,
-            `credibility ${fmt.num(i.credibility, 2)}`, i.scored_by ? `scored by ${i.scored_by}` : null].filter(Boolean).join(" · ")),
+            `credibility ${fmt.num(i.credibility, 2)}`].filter(Boolean).join(" · ")),
           i.top_news.length ? h("ul", { class: "news-list" }, ...i.top_news.map((n) => h("li", {}, `${n.d} · `,
             n.u ? h("a", { href: n.u, target: "_blank", rel: "noopener" }, n.t) : n.t, ` (${n.s}, ${n.e > 0 ? "up" : n.e < 0 ? "down" : "neutral"})`))) : null));
         const row = h("tr", { class: "clickable", title: "Show the reasoning and the news behind it", onclick: () => { detail.hidden = !detail.hidden; } },

@@ -207,6 +207,20 @@ def test_stabilise():
     print("[ok] PESTEL stability: scores averaged, moves without news capped")
 
 
+def test_clean_rationale():
+    c = E.clean_rationale
+    assert c("Iran war evident in 2026 news (e1,e4,e5). UKPP covers the gas curve.") == \
+        "Iran war evident in 2026 news. UKPP covers the gas curve."
+    assert c("Build-out (see e3) keeps prices down; e2 and e7 point to delays.") == \
+        "Build-out keeps prices down; recent news point to delays."
+    assert c("Covers e.g. energy, not e5x") == "Covers e.g. energy, not e5x"
+    out = E._parse_scores('{"items": [{"key": "k", "scores": {"2027": [1, 2, 3]}, "rationale": "Up (e1, e2).", '
+                          '"evidence": ["e1"]}]}', {"k"}, [2027], {"e1": "u1"})
+    assert out["k"]["rationale"] == "Up." and out["k"]["evidence"] == ["u1"], out
+    print("[ok] PESTEL rationale: evidence ids removed, kept in the evidence list")
+
+
 if __name__ == "__main__":
     main()
     test_stabilise()
+    test_clean_rationale()

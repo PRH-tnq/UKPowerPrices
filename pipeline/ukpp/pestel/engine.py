@@ -138,8 +138,9 @@ factor fully, score 0.
 kind: "level" if the factor shifts the central price; "risk" if it mainly adds uncertainty (shocks, volatility,
 weather) - for risk factors set most likely to 0 and use lower/upper for the plausible range. Keep values realistic:
 the whole GB baseload price is typically GBP 60-130/MWh; a single factor rarely moves the annual average by more than
-GBP 10-20/MWh, except a major supply shock. lower <= likely <= upper. Base your judgement on the evidence; cite the
-ids of the evidence items that matter most.
+GBP 10-20/MWh, except a major supply shock. lower <= likely <= upper. Base your judgement on the evidence; list the
+ids of the evidence items that matter most in "evidence" only - never write ids such as e1 in the rationale, which is
+read by people who do not see the ids.
 
 Reply with ONLY a JSON object:
 {{"items": [{{"key": "<factor key>", "kind": "level"|"risk", "confidence": 1|2|3,
@@ -219,6 +220,20 @@ def _item_block(r, ev: pd.DataFrame, years, prev: pd.DataFrame, eid: dict) -> st
     return "\n".join(lines)
 
 
+_IDS = r"e\d+(?:\s*(?:,|;|&|and)\s*e\d+)*"
+_EIDS_PAREN = re.compile(r"\s*\((?:see\s+)?" + _IDS + r"\)", re.I)     # "(e1,e4,e5)", "(see e3)": dropped
+_EIDS_BARE = re.compile(r"\b(?:see\s+)?" + _IDS + r"\b", re.I)          # "e2 and e7 point to...": "recent news"
+
+
+def clean_rationale(text) -> str:
+    """Drop evidence ids from a rationale: they mean nothing to a reader who does not see the list."""
+    if not isinstance(text, str):
+        return text
+    t = _EIDS_BARE.sub("recent news", _EIDS_PAREN.sub("", text))
+    t = re.sub(r"\s+([,.;:)])", r"\1", t)
+    return re.sub(r"\s{2,}", " ", t).strip()
+
+
 def _parse_scores(text: str, keys: set, years, eid: dict) -> dict:
     m = re.search(r"\{.*\}", text, re.S)
     data = json.loads(m.group(0)) if m else {}
@@ -244,7 +259,7 @@ def _parse_scores(text: str, keys: set, years, eid: dict) -> dict:
         if kind == "risk":
             sc = {y: (min(lo, 0.0), 0.0, max(up, 0.0)) for y, (lo, li, up) in sc.items()}
         out[k] = {"kind": kind, "confidence": int(it.get("confidence") or 2) if str(it.get("confidence")).isdigit() else 2,
-                  "rationale": str(it.get("rationale", ""))[:400], "scores": sc,
+                  "rationale": clean_rationale(str(it.get("rationale", "")))[:400], "scores": sc,
                   "evidence": [eid[e] for e in it.get("evidence", []) if e in eid][:8]}
     return out
 
@@ -463,7 +478,7 @@ def run(cfg, lake, force: bool = False) -> dict:
     tot["band_up"], tot["band_down"] = np.sqrt(tot.pop("du")), np.sqrt(tot.pop("dd"))
     meta_kind = prev.drop_duplicates("key", keep="last").set_index("key")
     tab["kind_scored"] = tab["key"].map(meta_kind["kind"]) if len(meta_kind) else None
-    tab["rationale"] = tab["key"].map(meta_kind["rationale"]) if len(meta_kind) else None
+    tab["rationale"] = tab["key"].map(meta_kind["rationale"]).map(clean_rationale) if len(meta_kind) else None
     tab["evidence"] = tab["key"].map(meta_kind["evidence"]) if len(meta_kind) else None
     tab["confidence"] = tab["key"].map(meta_kind["confidence"]) if len(meta_kind) else None
     tab["scored_by"] = tab["key"].map(meta_kind["model"]) if len(meta_kind) else None

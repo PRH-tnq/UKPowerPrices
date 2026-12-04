@@ -530,7 +530,7 @@ App.register({
       try {
         let days = 30, d = await api("forecast.news", { days });
         if (!d.rows.length) { days = 365; d = await api("forecast.news", { days }); }
-        if (!d.rows.length) { newsEl.appendChild(App.empty("No labelled news in the last year", "Run python -m ukpp news (needs your Anthropic key), then sync.")); return; }
+        if (!d.rows.length) { newsEl.appendChild(App.empty("No labelled news in the last year", "Run python -m ukpp news, then sync.")); return; }
         newsEl.appendChild(h("p", { class: "note" }, `Last ${days} days${days > 30 ? " (nothing labelled in the last 30)" : ""}.`));
         const arrow = (x) => x > 0 ? h("span", { class: "rval neg", title: "raises GB power prices" }, "▲ raises") : x < 0 ? h("span", { class: "rval pos", title: "lowers GB power prices" }, "▼ lowers") : h("span", { class: "muted" }, "–");
         newsEl.appendChild(h("div", { class: "table-wrap", style: { maxHeight: "50vh" } }, h("table", { class: "data" },

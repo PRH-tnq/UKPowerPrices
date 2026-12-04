@@ -367,7 +367,7 @@ App.register({
             { type: "line", label: "Total", data: pys.map((y) => pestelAdj(y)), borderColor: INK, borderWidth: 2, pointRadius: 2, stack: "t" }] },
           options: { scales: { x: { stacked: true }, y: { stacked: true, title: { display: true, text: unit } } } } })),
         T(`Leading factors in each category (effect in ${pys[0]}, ${unit})`, tbl(["Category", "Factor", "Weight", "News", `${pys[0]} effect`, "Assessment"],
-          top.flatMap(([c, its]) => its.map((i, k) => [k ? "" : c, i.name, `${n0(i.weight)}%`, n0(i.n_articles), i.kind === "risk" ? "risk (range only)" : sgn(score(i.item_key, pys[0])), h("span", { class: "small" }, i.rationale || "")])), "rtable-pestel"), "Weight: share within its category (60% news, 40% the 2025 workbook's importance).")));
+          top.flatMap(([c, its]) => its.map((i, k) => [k ? "" : c, i.name, `${n0(i.weight)}%`, n0(i.n_articles), i.kind === "risk" ? "risk (range only)" : sgn(score(i.item_key, pys[0])), h("span", { class: "small" }, App.cleanText(i.rationale || ""))])), "rtable-pestel"), "Weight: share within its category (60% news, 40% the 2025 workbook's importance).")));
     }
 
     // ------------------------------------------------------------------ 8 scenarios

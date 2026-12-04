@@ -21,7 +21,7 @@ $load = static function (?int $id): array {
     $run['meta'] = json_decode((string)$run['meta_json'], true);
     unset($run['meta_json']);
     $items = Db::all('SELECT item_key, category, name, kind, origin, covers, selected, rank_no, weight, credibility, loudness,
-                             n_articles, net_effect, share, n_items, confidence, scored_by, rationale, top_news
+                             n_articles, net_effect, share, n_items, confidence, rationale, top_news
                       FROM pestel_item WHERE run_id = ? ORDER BY category, rank_no', [$rid]);
     foreach ($items as &$i) { $i['top_news'] = json_decode((string)$i['top_news'], true) ?: []; }
     unset($i);

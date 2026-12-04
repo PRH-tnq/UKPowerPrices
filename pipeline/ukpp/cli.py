@@ -242,7 +242,7 @@ def cmd_correlate(args):
 
 
 def cmd_news(args):
-    """Collect news (OilForecast archive + UK RSS [+ NYT backfill]), label it with Claude, build daily features."""
+    """Collect news (OilForecast archive + UK RSS [+ NYT backfill]), label it with the UKPP model, build daily features."""
     cfg, lake, http = _ctx(args)
     from .news import features, label, sources
     from .news.store import NewsStore
@@ -511,7 +511,7 @@ def main(argv=None):
     p = sp.add_parser("correlate"); p.add_argument("--target", default="UK.POWER.MID.BASE")
     p.add_argument("--max-features", type=int, default=None); p.set_defaults(fn=cmd_correlate)
     p = sp.add_parser("sync"); p.add_argument("--full", action="store_true"); p.set_defaults(fn=cmd_sync)
-    p = sp.add_parser("news", help="collect news, label it with Claude, build daily news features")
+    p = sp.add_parser("news", help="collect news, label it with the UKPP model, build daily news features")
     p.add_argument("--backfill", action="store_true", help="also run the NYT backfill (GB power queries, from 2016)")
     p.add_argument("--backfill-from", type=int, default=2016, help="first year of the NYT backfill (default 2016)")
     p.add_argument("--gdelt-minutes", type=float, default=3.0,

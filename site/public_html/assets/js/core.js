@@ -519,7 +519,14 @@
   let metaPromise = null;
   function meta() { if (!metaPromise) metaPromise = api("meta.info"); return metaPromise; }
 
-  window.App = { BOOT, h, $, debounce, fmt, api, chart, timeScale, zoomOpts, PALETTE, TECH_COLORS, cssVar, chartDefaults,
+  // evidence ids ("(e1,e4,e5)", "see e3") left in an AI-written rationale mean nothing to a reader
+  const IDS = String.raw`e\d+(?:\s*(?:,|;|&|and)\s*e\d+)*`;
+  const cleanText = (t) => typeof t !== "string" ? t : t
+    .replace(new RegExp(String.raw`\s*\((?:see\s+)?` + IDS + String.raw`\)`, "gi"), "")
+    .replace(new RegExp(String.raw`\b(?:see\s+)?` + IDS + String.raw`\b`, "gi"), "recent news")
+    .replace(/\s+([,.;:)])/g, "$1").replace(/\s{2,}/g, " ").trim();
+
+  window.App = { BOOT, cleanText, h, $, debounce, fmt, api, chart, timeScale, zoomOpts, PALETTE, TECH_COLORS, cssVar, chartDefaults,
                  seriesPicker, seg, select, rbar, rval, drawer, loading, errorBox, empty, downloadCSV,
                  register, route, go, setParams, parseHash, icon, meta, modules, refreshButton, remindersBox, apiPost, money, snapshotButton,
                  helpFor };
