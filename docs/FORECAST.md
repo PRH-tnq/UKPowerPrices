@@ -170,7 +170,7 @@ publishes three weeks in arrears, so it is dated accordingly in the analysis and
 
 ## News
 
-Articles come from three places:
+Articles come from five places:
 
 1. **The OilForecast archive** (`C:/Projects/OilForecast/data/news_raw.csv` and `news_categorized.csv`):
    about 22,000 headlines from 2010, re-imported each run. Without duplicates, company stock news and the
@@ -178,7 +178,14 @@ Articles come from three places:
 2. **UK energy RSS feeds**: Guardian, Carbon Brief, Current±, Energy Live News, DESNZ, Ofgem, BBC, Sky,
    Offshore Energy, LNG World News, Oxford Energy, Euractiv, reNEWS.
 3. **NYT backfill** (`ukpp news --backfill`): 12 GB power and European gas queries, quarter by quarter from
-   2016, about 500 requests. NYT allows 500 a day, so it takes one or two runs.
+   2016, about 500 requests. NYT allows 500 a day, so it takes one or two runs. `--backfill-from 2026`
+   fills only recent quarters.
+4. **Guardian Open Platform** (free key): energy stories from May 2026, where the archive import ends.
+5. **GDELT** (free, no key): headlines from a fixed, politically mixed set of outlets (Telegraph, Times,
+   Daily Mail, City AM, Independent; FT, Reuters, Bloomberg, BBC, Sky), week by week from May 2026, every
+   run. Added on 4 Dec 2026 because June–November 2026 had come only from the Guardian (94–100% of labelled
+   articles), the only other source able to reach back into those months. GDELT is slow and often busy, so
+   each run spends at most 3 minutes on it; `python -m ukpp news --gdelt-minutes 90` finishes the backfill in one go.
 
 Claude labels each article for its effect on the **GB power price**: category (gas supply, storage, conflict,
 sanctions, weather, renewables build-out, nuclear, plant outages, European power, policy, carbon, demand, oil,
@@ -186,7 +193,11 @@ other), direction, magnitude, confidence, relevance (0–3) and horizon. The Oil
 prices, so everything is labelled afresh.
 
 Daily features (`news/features.py`) are averages and shares, not counts, because the number of articles
-collected changes a lot over the years. They feed the correlation scan, the forecasting tests and the
+collected changes a lot over the years. **Outlet balance:** on any day, one outlet's articles weigh at most half
+of all other outlets together (so at most a third of the day), or two fully relevant articles when it is alone.
+Feed names are grouped by outlet ("Guardian Energy" and "The Guardian" are one). On 4 Dec 2026 this left the
+short-term model's accuracy unchanged (within 0.2 points at every horizon), so it costs nothing and guards
+against any one outlet carrying the news features. They feed the correlation scan, the forecasting tests and the
 short-term model like any other series.
 
 **Cost.** About $0.60 per 1,000 articles with Claude Haiku 4.5, 25 articles per request. The full archive is

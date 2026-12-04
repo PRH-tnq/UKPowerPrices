@@ -20,6 +20,8 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ukpp.fetchers import agsi, entsoe, nationalgas, neso  # noqa: E402
 from ukpp.lake import Lake  # noqa: E402
+from ukpp.news import sources as news_sources  # noqa: E402
+from ukpp.news.store import NewsStore  # noqa: E402
 
 
 class FakeHttp:
@@ -194,10 +196,67 @@ def check_agsi_gb_join():
     print("[ok] GIE AGSI+: GB (pre-Brexit) and GB* (post-Brexit) joined into one GB series")
 
 
+# ---------------------------------------------------------------- GDELT
+def gdelt_routes(req):
+    _, url, params, _ = req
+    assert url == news_sources.GDELT_URL and params["mode"] == "artlist" and "domain:" in params["query"]
+    a = pd.Timestamp(params["startdatetime"])
+    b = pd.Timestamp(params["enddatetime"])
+    if a == pd.Timestamp("2026-06-08") and "telegraph" in params["query"]:
+        return b"Please limit requests to one every 5 seconds"            # GDELT's errors are plain text
+    # a busy first week for group 0: 60 a day, so the whole week (420) is over the cap of 250
+    busy = a < pd.Timestamp("2026-06-08") and "telegraph" in params["query"]
+    n = min(250, int(60 * (b - a) / pd.Timedelta(days=1))) if busy else 3
+    arts = []
+    for i in range(n):
+        t = a + (b - a) * (i + 0.5) / n
+        arts.append({"url": f"https://www.telegraph.co.uk/{a:%Y%m%d%H}/{i}" if "telegraph" in params["query"]
+                     else f"https://www.reuters.com/{a:%Y%m%d%H}/{i}",
+                     "title": f"UK energy bills story {i} {a:%Y%m%d%H}" if i % 3 else f"Football result {i}",
+                     "seendate": t.strftime("%Y%m%dT%H%M%SZ"),
+                     "domain": "telegraph.co.uk" if "telegraph" in params["query"] else "reuters.com"})
+    arts.append({"url": "https://telegraph.co.uk.fake.example/x", "title": "Energy prices lookalike domain",
+                 "seendate": a.strftime("%Y%m%dT%H%M%SZ"), "domain": "telegraph.co.uk.fake.example"})
+    return json.dumps({"articles": arts}).encode()
+
+
+def check_gdelt():
+    store = NewsStore(lake_tmp().root)
+    http = FakeHttp(gdelt_routes)
+    n, first = news_sources.fetch_gdelt(http, store, start="2026-06-01", end=date(2026, 6, 17), sleep=lambda s: None)
+    a = store.articles()
+    assert n == len(a) and n > 0 and first == date(2026, 6, 1), (n, first)
+    assert set(a["source"]) == {"The Telegraph", "Reuters"} and a["origin"].eq("gdelt").all()
+    assert not a["title"].str.contains("Football").any(), "non-energy headlines are dropped"
+    assert not a["url"].str.contains("fake").any(), "only the listed outlets are kept"
+    busy = a[(a["source"] == "The Telegraph") & (a["pub_date"] < "2026-06-08")]
+    assert len(busy) > 250, "a window at GDELT's 250 cap must be split, not truncated"
+    done = json.loads((store.dir / "gdelt_progress.json").read_text())["done"]
+    assert "telegraph.co.uk|2026-06-01" in done and "telegraph.co.uk|2026-06-08" not in done, done     # the failed week is retried
+    assert not any(k.endswith("2026-06-15") for k in done), "the current week is read again next run"
+    calls = len(http.calls)
+    news_sources.fetch_gdelt(http, store, start="2026-06-01", end=date(2026, 6, 17), sleep=lambda s: None)
+    assert len(http.calls) - calls == 1 + len(news_sources.GDELT_OUTLETS), "finished weeks are not fetched again"
+    assert all(len(news_sources.gdelt_query(g)) <= news_sources.GDELT_MAX_QUERY for g in news_sources.GDELT_OUTLETS)
+    # a time budget: with the clock already past the deadline nothing is fetched and the progress is kept
+    store2 = NewsStore(lake_tmp().root)
+    http2 = FakeHttp(gdelt_routes)
+    n2, _ = news_sources.fetch_gdelt(http2, store2, start="2026-06-01", end=date(2026, 6, 17), sleep=lambda s: None,
+                                     minutes=0)
+    assert n2 == 0 and not http2.calls
+    # the current week comes first
+    t = iter(range(0, 10 ** 6, 100))
+    news_sources.fetch_gdelt(http2, store2, start="2026-06-01", end=date(2026, 6, 17), sleep=lambda s: None,
+                             minutes=0.5 / 60 * 100 * 6, clock=lambda: next(t))
+    assert http2.calls and http2.calls[0][2]["startdatetime"].startswith("20260615"), http2.calls[0][2]
+    print(f"[ok] GDELT: {n} headlines, 250-cap windows split, plain-text errors retried, finished weeks skipped")
+
+
 if __name__ == "__main__":
     check_nationalgas()
     check_neso()
     check_entsoe()
     check_agsi()
     check_agsi_gb_join()
+    check_gdelt()
     print("all source checks passed")

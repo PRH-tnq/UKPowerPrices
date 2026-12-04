@@ -22,6 +22,7 @@ Automatic sources are fetched by `python -m ukpp fetch`. File sources are downlo
 | DESNZ solar PV deployment (Energy Trends 6.3, via data.gov.uk) | UK solar capacity, all sizes incl. rooftops, monthly | 2010 → | OGL v3 |
 | NESO Future Energy Scenarios, table ED1 | Annual GB demand by pathway (projections; a table, never a daily series) | 2023–2050 | NESO Open Data Licence |
 | Guardian Open Platform (free developer key, optional) | Energy and power news, from May 2026, then daily | 2026 → | Headlines and links only |
+| GDELT DOC 2.0 API (no key) | Energy headlines from Telegraph, Times, Daily Mail, City AM, Independent, FT, Reuters, Bloomberg, BBC, Sky, week by week from May 2026 (balances the Guardian) | 2026 → | GDELT terms (open use with citation); headlines and links only |
 | Elexon / NESO half-hourly (same feeds) | Half-hourly wind, nuclear, national demand, embedded wind and solar, kept from 2018 for the hourly model (`backfill-hh` once) | 2018 → | as above |
 | FRED (fallback only) | Brent, WTI, Henry Hub when no EIA key is set. From some networks FRED never answers; the pipeline gives up after one 30-second attempt | — | Public domain |
 

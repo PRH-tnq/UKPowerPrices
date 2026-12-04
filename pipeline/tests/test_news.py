@@ -80,7 +80,26 @@ def main():
     assert w["NEWS.NET.7D"].dropna().between(-3, 3).all()
     assert w["NEWS.GAS_SUPPLY.30D"].max() > 0 and w["NEWS.SHARE.WEATHER.30D"].max() <= 1
     print(f"[ok] news: 60 articles stored once, labelled in 3 requests, {rows} feature rows, outages score up")
+    check_outlet_balance()
     print("all news checks passed")
+
+
+def check_outlet_balance():
+    """One prolific outlet cannot outweigh the others: 20 'up' articles from one outlet against 4 'down' from
+    two others on the same day give at most a third of the weight to the prolific one."""
+    d = pd.Timestamp("2026-06-01")
+    rows = [("The Guardian", 1)] * 12 + [("Guardian Energy", 1)] * 8 + [("Reuters", -1)] * 2 + [("The Telegraph", -1)] * 2
+    df = pd.DataFrame({"pub_date": d, "source": [r[0] for r in rows], "w": 1.0})
+    f = features.outlet_factor(df)
+    g = df.assign(f=f, o=df["source"].map(features.outlet)).groupby("o").apply(lambda x: (x["w"] * x["f"]).sum())
+    assert set(g.index) == {"guardian", "reuters", "telegraph"}, g
+    assert abs(g["guardian"] - 2.0) < 1e-9 and g["reuters"] == 2.0, g           # max(0.5 x 4, floor 2) = 2
+    net = (pd.Series([r[1] for r in rows]) * f).sum() / f.sum()
+    assert net < 0, net                         # uncapped it would be (20 - 4) / 24 > 0
+    # a lone outlet keeps a floor weight; others on a quiet day are not scaled
+    lone = pd.DataFrame({"pub_date": d, "source": ["Reuters"] * 5, "w": 1.0})
+    assert abs((features.outlet_factor(lone) * lone["w"]).sum() - features.OUTLET_FLOOR) < 1e-9
+    print("[ok] news: one outlet is capped at a third of a day's weight; feed names map to one outlet")
 
 
 if __name__ == "__main__":

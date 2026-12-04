@@ -7,6 +7,12 @@
 2. UK power RSS feeds (below): GB energy press, government, gas and European power news.
 3. NYT backfill with GB power queries (`ukpp news --backfill`), quarter by quarter from 2016, resumable
    (NYT allows 500 requests a day: about 500 are needed, so it finishes in one or two days); uses the NYT key from config.toml [api_keys] nyt or OilForecast's .env.
+   `--backfill-from YEAR` starts it later (e.g. 2026 to fill only the recent gap).
+4. Guardian Open Platform (free key): energy stories since May 2026, where the archive import ends.
+5. GDELT DOC 2.0 (free, no key): headlines from a fixed, politically mixed set of UK and international outlets
+   (Telegraph, Times, FT, Reuters, Bloomberg, City AM, Daily Mail, Independent, BBC, Sky), so no single
+   outlet's framing carries the news features. Resumable week by week from GDELT_FROM; headlines only.
+   One short query per outlet, because GDELT rejects long ones and OR-ed domains returned nothing.
 """
 from __future__ import annotations
 
@@ -83,13 +89,14 @@ UK_FEEDS = [
     ("https://www.oxfordenergy.org/feed/", "Oxford Energy"),
     ("https://www.euractiv.com/sections/energy-environment/feed/", "Euractiv Energy"),
     ("https://renews.biz/feed/", "reNEWS"),
+    ("https://www.cityam.com/feed/", "City AM"),
 ]
 # Only these words make a general-news item worth labelling; energy-specific feeds are taken whole.
 ENERGY_WORDS = ("energy", "power", "electric", "gas", "lng", "wind", "solar", "nuclear", "grid", "ofgem", "price cap",
                 "interconnector", "carbon", "emission", "coal", "oil", "pipeline", "norway", "north sea", "heatwave",
                 "cold snap", "storm", "battery", "hydrogen", "neso", "national grid", "edf", "centrica", "sse",
                 "drax", "iberdrola", "scottishpower", "octopus", "sanction", "russia", "ukraine", "middle east")
-GENERAL_FEEDS = {"BBC Business", "BBC Science & Environment", "Sky News Business"}
+GENERAL_FEEDS = {"BBC Business", "BBC Science & Environment", "Sky News Business", "City AM"}
 
 
 def _text(el, *names):
@@ -232,6 +239,154 @@ def nyt_backfill(http, cfg, store: NewsStore, start_year: int = 2016, pages: int
         prog_path.write_text(json.dumps({"done": sorted(done)}))
     log.info("news: NYT backfill %d new articles from %d requests", total, requests)
     return total
+
+
+# --------------------------------------------------------------------------- GDELT DOC 2.0
+GDELT_URL = "https://api.gdeltproject.org/api/v2/doc/doc"
+GDELT_FROM = "2026-05-01"           # where the archive import ends; earlier years are covered by it
+GDELT_MAX = 250                     # GDELT returns at most 250 articles per query: busier windows are split
+GDELT_PAUSE = 10.0                  # GDELT asks for one request every 5 seconds; it throttles at that pace
+# one outlet per query: GDELT rejects long queries ("too short or too long"), and OR-ed domain: filters returned
+# nothing on the PC (4 Dec 2026) while a single domain: works
+GDELT_OUTLETS = [{"telegraph.co.uk": "The Telegraph"}, {"thetimes.com": "The Times"}, {"dailymail.co.uk": "Daily Mail"},
+                 {"cityam.com": "City AM"}, {"independent.co.uk": "The Independent"}, {"ft.com": "Financial Times"},
+                 {"reuters.com": "Reuters"}, {"bloomberg.com": "Bloomberg"}, {"bbc.co.uk": "BBC News"},
+                 {"news.sky.com": "Sky News"}]
+GDELT_TERMS = ('("energy bills" OR "energy prices" OR "electricity prices" OR "gas prices" OR Ofgem OR "price cap" '
+               'OR "National Grid")')
+GDELT_MAX_QUERY = 180                # characters; kept well inside GDELT's undocumented limit
+
+
+def gdelt_query(outlets: dict) -> str:
+    doms = " OR ".join("domain:" + d for d in outlets)
+    return f"{GDELT_TERMS} {doms if len(outlets) == 1 else '(' + doms + ')'}"
+
+
+def parse_gdelt(js, outlets: dict) -> pd.DataFrame:
+    rows = []
+    for it in (js or {}).get("articles") or []:
+        dom = (it.get("domain") or "").lower()
+        dom = dom[4:] if dom.startswith("www.") else dom
+        name = outlets.get(dom) or next((n for d, n in outlets.items() if dom.endswith("." + d)), None)
+        if not name:                       # GDELT's domain: also matches look-alike domains; keep the listed ones
+            continue
+        rows.append({"pub_date": pd.to_datetime(it.get("seendate"), format="%Y%m%dT%H%M%SZ", errors="coerce"),
+                     "title": (it.get("title") or "").strip(), "url": it.get("url", ""), "description": "",
+                     "source": name, "query": "gdelt", "origin": "gdelt"})
+    df = pd.DataFrame(rows, columns=["pub_date", "title", "url", "description", "source", "query", "origin"])
+    if len(df):                            # the search is full text; keep headlines that are about energy
+        df = df[df["title"].str.lower().apply(lambda t: any(w in t for w in ENERGY_WORDS))]
+    return df
+
+
+GDELT_BUSY_WAITS = (20, 60)          # GDELT answers 429 when busy or when an address asks too often: wait, retry
+
+
+def _gdelt_get(http, q: str, a: datetime, b: datetime, sleep=time.sleep):
+    get = getattr(http, "get_once", None) or http.get       # one try each: a stalled GDELT costs one timeout, not minutes
+    params = {"query": q, "mode": "artlist", "format": "json", "maxrecords": GDELT_MAX, "sort": "datedesc",
+              "startdatetime": a.strftime("%Y%m%d%H%M%S"), "enddatetime": b.strftime("%Y%m%d%H%M%S")}
+    for i in range(len(GDELT_BUSY_WAITS) + 1):
+        try:
+            raw = get(GDELT_URL, params=params, as_json=False, timeout=45)
+            break
+        except Exception as e:
+            busy = "429" in str(e) or "Too Many Requests" in str(e)
+            if not busy or i == len(GDELT_BUSY_WAITS):
+                raise
+            log.info("news: GDELT busy (429), waiting %ds", GDELT_BUSY_WAITS[i])
+            sleep(GDELT_BUSY_WAITS[i])
+    text = raw.decode("utf-8", errors="replace") if isinstance(raw, (bytes, bytearray)) else str(raw)
+    if "limit requests" in text.lower()[:200]:
+        raise RuntimeError(f"GDELT answered: {text.strip()[:120]}")
+    try:
+        return json.loads(text) if text.strip() else {}
+    except ValueError:
+        raise RuntimeError(f"GDELT answered: {text.strip()[:120]}")   # its errors are plain text
+
+
+def _gdelt_window(http, q, outlets, a: datetime, b: datetime, sleep) -> pd.DataFrame:
+    """Articles between a and b; a window that hits the 250 cap is halved (down to 6 hours)."""
+    js = _gdelt_get(http, q, a, b, getattr(sleep, "raw", sleep))   # busy waits are not requests
+    sleep(GDELT_PAUSE)
+    n = len((js or {}).get("articles") or [])
+    if n >= GDELT_MAX and (b - a) > pd.Timedelta(hours=6):
+        mid = a + (b - a) / 2
+        return pd.concat([_gdelt_window(http, q, outlets, a, mid, sleep),
+                          _gdelt_window(http, q, outlets, mid, b, sleep)], ignore_index=True)
+    return parse_gdelt(js, outlets)
+
+
+def fetch_gdelt(http, store: NewsStore, start: str = GDELT_FROM, end: date | None = None,
+                sleep=time.sleep, minutes: float = 3.0, clock=time.monotonic) -> tuple[int, object]:
+    """Week by week from `start`; finished weeks are remembered (lake/news/gdelt_progress.json). The current week
+    comes first (so recent news is always read), then the oldest missing weeks, all outlet groups per week so the
+    outlets fill in evenly. Stops after `minutes` (GDELT is slow to answer and often busy) and resumes next run.
+    Returns (articles added, earliest week start with new articles or None)."""
+    prog_path = store.dir / "gdelt_progress.json"
+    done = set(json.loads(prog_path.read_text()).get("done", [])) if prog_path.exists() else set()
+    end = end or date.today()
+    weeks = list(pd.date_range(pd.Timestamp(start), pd.Timestamp(end), freq="7D"))
+    weeks = weeks[-1:] + weeks[:-1]
+    deadline = clock() + minutes * 60
+    total, first, calls, failed, left = 0, None, [0], 0, 0
+    replies, hits = 0, 0
+
+    def counted(t):                          # called once after each answered request
+        calls[0] += 1
+        sleep(t)
+    counted.raw = sleep
+    for w0 in weeks:
+        w1 = min(w0 + pd.Timedelta(days=7), pd.Timestamp(end) + pd.Timedelta(days=1))
+        for outlets in GDELT_OUTLETS:
+            k = f"{next(iter(outlets))}|{w0.date()}"
+            if k in done:
+                continue
+            if clock() >= deadline or failed >= 4:
+                left += 1
+                continue
+            try:
+                df = _gdelt_window(http, gdelt_query(outlets), outlets, w0.to_pydatetime(), w1.to_pydatetime(), counted)
+            except Exception as e:
+                failed += 1
+                left += 1
+                log.warning("news: GDELT %s week %s: %s", "/".join(list(outlets)[:2]), w0.date(), str(e)[:150])
+                sleep(GDELT_PAUSE * 2)
+                continue
+            replies += 1
+            hits += len(df)
+            n = store.add_articles(df)
+            total += n
+            if n and (first is None or w0.date() < first):
+                first = w0.date()
+            if w1.date() <= end:             # a complete week is not read again
+                done.add(k)
+        prog_path.write_text(json.dumps({"done": sorted(done)}))
+    log.info("news: GDELT %d new articles (%d energy headlines) from %d answered requests%s", total, hits, calls[0],
+             f"; {left} outlet-weeks left for the next run" if left else "")
+    if replies >= 5 and hits == 0:
+        log.warning("news: GDELT answered %d times but returned no energy headlines; check `python -m ukpp probe`",
+                    replies)
+    return total, first
+
+
+def probe_gdelt(http, sleep=time.sleep):
+    """Two outlets (Telegraph, Reuters) for the last week; GDELT is slow and often busy, so not all ten."""
+    end = datetime.utcnow().replace(minute=0, second=0, microsecond=0)
+    parts, ok = [], 0
+    probe_set = [o for o in GDELT_OUTLETS if next(iter(o)) in ("telegraph.co.uk", "reuters.com")]
+    for i, outlets in enumerate(probe_set):
+        if i:
+            sleep(GDELT_PAUSE)
+        name = "/".join(dict.fromkeys(outlets.values()))
+        try:
+            df = parse_gdelt(_gdelt_get(http, gdelt_query(outlets), end - pd.Timedelta(days=7), end, sleep), outlets)
+            parts.append(f"{name} {len(df)}")
+            ok += 1
+        except Exception as e:
+            parts.append(f"{name} failed ({str(e)[:60]})")
+    return ("ok" if ok == len(probe_set) else "error" if not ok else "part"), \
+        "energy headlines last week: " + "; ".join(parts)
 
 
 # --------------------------------------------------------------------------- Guardian Open Platform

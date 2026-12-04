@@ -1,5 +1,21 @@
 # Build log
 
+## News: a second, politically mixed source; outlet balance (4 Dec 2026)
+
+* Found: June–November 2026 news came 94–100% from the Guardian (the archive import ends in May; RSS feeds
+  only carry recent items; the NYT backfill had not been run since 2025). Guardian articles leaned to policy and
+  demand stories (25% policy vs 3% elsewhere; conflict 29% vs 55%) and slightly fewer "price up" calls (50% vs 57%).
+* GDELT DOC 2.0 added (`sources.fetch_gdelt`): one short query per outlet (GDELT rejects long queries, and OR-ed domains returned nothing) over (UK press: Telegraph, Times, Daily Mail, City AM,
+  Independent; wires and business: FT, Reuters, Bloomberg, BBC, Sky), week by week from 1 May 2026, resumable,
+  windows at GDELT's 250 cap split, current week first, then the oldest missing weeks; at most 3 minutes a run (0 skips it) (GDELT often answers 429 "busy": it waits 20 s then 60 s and retries). `ukpp news --gdelt-minutes 90` finishes the backfill in one go. Headlines kept only when about
+  energy. New articles are labelled in the same run. `probe` checks it.
+* Outlet balance in the daily news features (`features.outlet_factor`): an outlet weighs at most half of all other
+  outlets on the day, or a floor of two articles. Tested on current data: short-term skill unchanged.
+* City AM business feed added to RSS (energy headlines only).
+* Decision (Phil): no correction for the Guardian's lean in Jun-Sep 2026 (still ~95% Guardian after the NYT
+  top-up); short-term skill showed no loss, RSS balances it from December, and GDELT keeps filling in as it answers.
+* `ukpp news --backfill --backfill-from 2026` runs the NYT top-up for recent quarters only (uses the NYT key in OilForecast's .env).
+
 ## GB gas storage after Brexit; EU storage level in the short-term model (4 Dec 2026)
 
 * The GB storage series stopped on 30 Dec 2020: AGSI+ moved the UK from "GB" (EU) to "GB*" (non-EU) and the

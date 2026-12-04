@@ -62,13 +62,15 @@ def cmd_probe(args):
     for name, status, detail in elexon.probe(http, lake):
         print(f"  [{status:5}] {name}: {detail[:160]}")
     from .fetchers import agsi, ecb, eia, entsoe, nationalgas, neso, worldbank
+    from .news import sources as news_sources
     for label, fn in (("EIA", lambda: eia.probe(http, cfg.get("api_keys", "eia", default=""))),
                       ("ECB FX", lambda: ecb.probe(http)),
                       ("World Bank", lambda: worldbank.probe(http, cfg)),
                       ("National Gas", lambda: nationalgas.probe(http, cfg)),
                       ("NESO demand", lambda: neso.probe(http)),
                       ("ENTSO-E", lambda: entsoe.probe(http, cfg.get("api_keys", "entsoe", default=""))),
-                      ("GIE AGSI+", lambda: agsi.probe(http, cfg.get("api_keys", "gie", default="")))):
+                      ("GIE AGSI+", lambda: agsi.probe(http, cfg.get("api_keys", "gie", default=""))),
+                      ("GDELT news", lambda: news_sources.probe_gdelt(http))):
         try:
             status, detail = fn()
         except Exception as e:
@@ -253,11 +255,18 @@ def cmd_news(args):
         j["rows"] += n
         n_g, g_since = sources.fetch_guardian(http, cfg, store)
         j["rows"] += n_g
+        try:                                          # a GDELT outage must not stop the rest of the news job
+            n_d, d_since = sources.fetch_gdelt(http, store, minutes=getattr(args, "gdelt_minutes", 3.0))
+            j["rows"] += n_d
+            if d_since is not None:
+                g_since = min(g_since, d_since) if g_since is not None else d_since
+        except Exception as e:
+            runlog.log.warning("news: GDELT failed: %s", str(e)[:200])
         if args.verbose:
             for k, v in status.items():
                 runlog.log.info("  %-28s %s", k, v)
         if args.backfill:
-            j["rows"] += sources.nyt_backfill(http, cfg, store)
+            j["rows"] += sources.nyt_backfill(http, cfg, store, start_year=args.backfill_from)
     if args.dry_run:
         label.label(cfg, store, limit=args.limit, dry_run=True)
         return
@@ -268,7 +277,9 @@ def cmd_news(args):
         with runlog.job("news_label", sid) as j:
             since = None if args.label_all else (date.today() - timedelta(days=45))
             if since is not None and g_since is not None:
-                since = min(since, g_since)          # label a Guardian backfill too
+                since = min(since, g_since)          # label a Guardian / GDELT backfill too
+            if since is not None and args.backfill:
+                since = min(since, date(args.backfill_from, 1, 1))     # and the NYT backfill
             j["rows"] += label.label(cfg, store, limit=args.limit, since=since)
     with runlog.job("news_features", sid) as j:
         j["rows"] += features.build(lake)
@@ -373,7 +384,7 @@ def cmd_refresh(args):
 
     save()
     args.only, args.since, args.full = None, None, False
-    args.backfill, args.dry_run, args.label_all, args.limit = False, False, False, None
+    args.backfill, args.dry_run, args.label_all, args.limit, args.backfill_from = False, False, False, None, 2016
     args.to, args.demand_growth, args.force = None, None, False
     args.target, args.max_features = "UK.POWER.MID.BASE", None
     fns = {"fetch": cmd_fetch, "import-files": cmd_import_files, "derive": cmd_derive, "news": cmd_news,
@@ -456,7 +467,7 @@ def cmd_daily(args):
     cmd_fetch(args)
     cmd_import_files(args)
     cmd_derive(args)
-    args.backfill, args.dry_run, args.label_all, args.limit = False, False, False, None
+    args.backfill, args.dry_run, args.label_all, args.limit, args.backfill_from = False, False, False, None, 2016
     cmd_news(args)
     args.to, args.demand_growth = None, None
     try:
@@ -502,6 +513,9 @@ def main(argv=None):
     p = sp.add_parser("sync"); p.add_argument("--full", action="store_true"); p.set_defaults(fn=cmd_sync)
     p = sp.add_parser("news", help="collect news, label it with Claude, build daily news features")
     p.add_argument("--backfill", action="store_true", help="also run the NYT backfill (GB power queries, from 2016)")
+    p.add_argument("--backfill-from", type=int, default=2016, help="first year of the NYT backfill (default 2016)")
+    p.add_argument("--gdelt-minutes", type=float, default=3.0,
+                   help="time allowed for GDELT this run (default 3; 0 skips it; 90 to finish its backfill in one go)")
     p.add_argument("--label-all", action="store_true", help="label every unlabelled article (first run)")
     p.add_argument("--limit", type=int, help="label at most this many articles")
     p.add_argument("--dry-run", action="store_true", help="collect and show the labelling cost; no API calls")
