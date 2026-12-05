@@ -142,6 +142,12 @@ GBP 10-20/MWh, except a major supply shock. lower <= likely <= upper. Base your 
 ids of the evidence items that matter most in "evidence" only - never write ids such as e1 in the rationale, which is
 read by people who do not see the ids.
 
+How to write the rationale (it is printed in a report for general readers): use plain British English, conversational
+but formal, in one to three short full sentences. Avoid jargon and obscure words. Do not use colons or semicolons;
+start a new sentence instead. Spell out every acronym in full the first time it is used, with the short form in
+brackets after it, for example "liquefied natural gas (LNG)". Do not mention evidence ids, the scoring process or who
+wrote the text.
+
 Reply with ONLY a JSON object:
 {{"items": [{{"key": "<factor key>", "kind": "level"|"risk", "confidence": 1|2|3,
   "scores": {{"<year>": [lower, likely, upper], ...every year listed...}},
@@ -220,7 +226,8 @@ def _item_block(r, ev: pd.DataFrame, years, prev: pd.DataFrame, eid: dict) -> st
     return "\n".join(lines)
 
 
-_IDS = r"e\d+(?:\s*(?:,|;|&|/|and|or|to|-|\u2013|\u2014)\s*e\d+)*"     # e1, e4 and e5 / e7-e9 / e3 to e6
+_ID = r"(?:e\d+|recent news)"     # "recent news" too: older runs saved "(recent news-recent news)" in place of ids
+_IDS = _ID + r"(?:\s*(?:,|;|&|/|and|or|to|-|\u2013|\u2014)\s*" + _ID + r")*"     # e1, e4 and e5 / e7-e9 / e3 to e6
 _EIDS_PAREN = re.compile(r"\s*\((?:see\s+)?" + _IDS + r"\)", re.I)     # "(e1,e4,e5)", "(see e3)": dropped
 _EIDS_BARE = re.compile(r"\b" + _IDS + r"\b", re.I)          # "e2 and e7 point to...": "recent news"
 
@@ -229,7 +236,7 @@ def clean_rationale(text) -> str:
     """Drop evidence ids from a rationale: they mean nothing to a reader who does not see the list."""
     if not isinstance(text, str):
         return text
-    t = _EIDS_BARE.sub("recent news", _EIDS_PAREN.sub("", text))
+    t = _EIDS_BARE.sub(lambda m: "Recent news" if m.group(0)[0].isupper() else "recent news", _EIDS_PAREN.sub("", text))
     t = re.sub(r"\s+([,.;:)])", r"\1", t)
     return re.sub(r"\s{2,}", " ", t).strip()
 

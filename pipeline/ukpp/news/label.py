@@ -53,7 +53,8 @@ SYSTEM = (
     '"magnitude": 1|2|3, "confidence": 1|2|3, "relevance": 0|1|2|3, '
     '"horizon": "days"|"weeks"|"months"|"years", "reason": "<at most 20 words>"}\n'
     "relevance: 0 none, 1 indirect, 2 clear but secondary, 3 direct driver of GB power prices. "
-    "magnitude: 1 small, 2 moderate, 3 large effect if true."
+    "magnitude: 1 small, 2 moderate, 3 large effect if true. "
+    "\nreason: one short plain-English sentence for general readers, conversational but formal. Avoid jargon, colons and semicolons. Spell out any acronym in full the first time, with the short form in brackets."
 )
 BATCH = 25
 PRICE = {"in": 1.0, "out": 5.0}          # USD per million tokens, Haiku 4.5

@@ -520,10 +520,11 @@
   function meta() { if (!metaPromise) metaPromise = api("meta.info"); return metaPromise; }
 
   // evidence ids ("(e1,e4,e5)", "see e3") left in an AI-written rationale mean nothing to a reader
-  const IDS = String.raw`e\d+(?:\s*(?:,|;|&|\/|and|or|to|-|\u2013|\u2014)\s*e\d+)*`;     // e1, e4 and e5 / e7-e9 / e3 to e6
+  const ID = String.raw`(?:e\d+|recent news)`;     // "recent news": older runs saved "(recent news-recent news)"
+  const IDS = ID + String.raw`(?:\s*(?:,|;|&|\/|and|or|to|-|\u2013|\u2014)\s*` + ID + String.raw`)*`;     // e1, e4 and e5 / e7-e9 / e3 to e6
   const cleanText = (t) => typeof t !== "string" ? t : t
     .replace(new RegExp(String.raw`\s*\((?:see\s+)?` + IDS + String.raw`\)`, "gi"), "")
-    .replace(new RegExp(String.raw`\b` + IDS + String.raw`\b`, "gi"), "recent news")
+    .replace(new RegExp(String.raw`\b` + IDS + String.raw`\b`, "gi"), (m) => m[0] === m[0].toUpperCase() ? "Recent news" : "recent news")
     .replace(/\s+([,.;:)])/g, "$1").replace(/\s{2,}/g, " ").trim();
 
   window.App = { BOOT, cleanText, h, $, debounce, fmt, api, chart, timeScale, zoomOpts, PALETTE, TECH_COLORS, cssVar, chartDefaults,
