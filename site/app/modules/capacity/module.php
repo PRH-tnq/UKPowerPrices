@@ -67,7 +67,7 @@ return [
         // Live pipeline from the project table with the same source precedence as the rollups.
         'pipeline' => static function (): array {
             $region = Http::str('region', 'GLOBAL', 48);
-            return Cache::remember('capacity.pipeline|' . $region, static function () use ($region): array {
+            return Cache::remember('capacity.pipeline.v2|' . $region, static function () use ($region): array {
             $w = ['pr.capacity_mw IS NOT NULL'];
             $p = [];
             if ($region !== 'GLOBAL') {
@@ -84,16 +84,21 @@ return [
                              GROUP BY pr.country_iso3, pr.primary_source_id, pr.technology, pr.status', $p);
             foreach ($rows as &$r) $r['src'] = $codes[(int)$r['primary_source_id']] ?? '?';
             unset($r);
-            // keep only the preferred source per (country, tech group)
+            // keep only the preferred source per (country, tech group). DUKES stations always count and take no
+            // part in the choice: at sync every other source's record of a DUKES station (GEM's units, REPD's hydro)
+            // is merged into the DUKES record, so what is left of those sources is plant DUKES does not list.
+            // Before 5 Dec 2026 DUKES ranked last here, so GB gas, oil, coal and hydro stations were dropped.
             $best = [];
             foreach ($rows as $r) {
+                if ($r['src'] === 'DUKES') continue;
                 $k = ($r['country_iso3'] ?? 'UNK') . '|' . Tech::group($r['technology']);
                 $best[$k] = min($best[$k] ?? 99, Tech::priority($r['src']));
             }
             $agg = [];
             foreach ($rows as $r) {
                 $g = Tech::group($r['technology']);
-                if (Tech::priority($r['src']) !== $best[($r['country_iso3'] ?? 'UNK') . '|' . $g]) continue;
+                $k = ($r['country_iso3'] ?? 'UNK') . '|' . $g;
+                if ($r['src'] !== 'DUKES' && Tech::priority($r['src']) !== ($best[$k] ?? 99)) continue;
                 $agg[$g][$r['status']]['n'] = ($agg[$g][$r['status']]['n'] ?? 0) + (int)$r['n'];
                 $agg[$g][$r['status']]['mw'] = ($agg[$g][$r['status']]['mw'] ?? 0) + (float)$r['mw'];
             }

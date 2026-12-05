@@ -60,8 +60,37 @@
     label(s) { return (s || "").replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()); },
   };
 
+  // ------------------------------------------------------------------ busy indicator
+  // A thin moving bar across the top and a "Loading data" badge while any request is in flight. Shown only after
+  // 250 ms, so quick requests do not flicker it.
+  let busyCount = 0, busyTimer = null, busyEl = null;
+  function busyNode() {
+    if (!busyEl) {
+      busyEl = h("div", { class: "busy", role: "status", "aria-live": "polite" },
+        h("div", { class: "busy-bar" }), h("div", { class: "busy-badge" }, h("span", { class: "busy-spin" }), "Loading data…"));
+      document.body.appendChild(busyEl);
+    }
+    return busyEl;
+  }
+  function busyStart() {
+    busyCount += 1;
+    if (busyCount === 1 && !busyTimer) busyTimer = setTimeout(() => { busyTimer = null; if (busyCount > 0) busyNode().classList.add("on"); }, 250);
+  }
+  function busyEnd() {
+    busyCount = Math.max(0, busyCount - 1);
+    if (busyCount === 0) {
+      if (busyTimer) { clearTimeout(busyTimer); busyTimer = null; }
+      if (busyEl) busyEl.classList.remove("on");
+    }
+  }
+  async function tracked(promise) {
+    busyStart();
+    try { return await promise; } finally { busyEnd(); }
+  }
+
   // ------------------------------------------------------------------ API
-  async function api(route, params) {
+  async function api(route, params) { return tracked(apiGet(route, params)); }
+  async function apiGet(route, params) {
     const qs = new URLSearchParams({ r: route });
     for (const [k, v] of Object.entries(params || {})) {
       if (v !== null && v !== undefined && v !== "") qs.set(k, Array.isArray(v) ? v.join(",") : v);
@@ -191,7 +220,7 @@
     return { close, panel };
   }
 
-  function loading(el, text) { el.innerHTML = ""; el.appendChild(h("div", { class: "loading" }, text || "Loading…")); }
+  function loading(el, text) { el.innerHTML = ""; el.appendChild(h("div", { class: "loading" }, h("span", { class: "busy-spin" }), text || "Loading…")); }
   function errorBox(el, err) { el.innerHTML = ""; el.appendChild(h("div", { class: "error-box", role: "alert" }, err.message || String(err))); }
   function empty(title, text) { return h("div", { class: "empty" }, h("strong", {}, title), text || ""); }
 
@@ -358,7 +387,8 @@
     return h("span", { class: "snap-box" }, btn, form, msg);
   }
 
-  async function apiPost(route, body) {
+  async function apiPost(route, body) { return tracked(apiPostRaw(route, body)); }
+  async function apiPostRaw(route, body) {
     const res = await fetch("api.php?r=" + encodeURIComponent(route), { method: "POST", credentials: "same-origin",
       headers: { Accept: "application/json", "Content-Type": "application/json", "X-UKPP-Action": route.split(".")[0] },
       body: JSON.stringify(body || {}) });
