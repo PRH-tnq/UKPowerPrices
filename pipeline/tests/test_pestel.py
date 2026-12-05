@@ -214,6 +214,8 @@ def test_clean_rationale():
     assert c("Build-out (see e3) keeps prices down; e2 and e7 point to delays.") == \
         "Build-out keeps prices down; recent news point to delays."
     assert c("Covers e.g. energy, not e5x") == "Covers e.g. energy, not e5x"
+    assert c("Hormuz tensions (e7-e9) could extend shocks.") == "Hormuz tensions could extend shocks."
+    assert c("Tensions (e7–e9, e12) rise; see e3 to e6.") == "Tensions rise; see recent news."
     out = E._parse_scores('{"items": [{"key": "k", "scores": {"2027": [1, 2, 3]}, "rationale": "Up (e1, e2).", '
                           '"evidence": ["e1"]}]}', {"k"}, [2027], {"e1": "u1"})
     assert out["k"]["rationale"] == "Up." and out["k"]["evidence"] == ["u1"], out

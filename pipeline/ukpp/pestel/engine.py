@@ -220,9 +220,9 @@ def _item_block(r, ev: pd.DataFrame, years, prev: pd.DataFrame, eid: dict) -> st
     return "\n".join(lines)
 
 
-_IDS = r"e\d+(?:\s*(?:,|;|&|and)\s*e\d+)*"
+_IDS = r"e\d+(?:\s*(?:,|;|&|/|and|or|to|-|\u2013|\u2014)\s*e\d+)*"     # e1, e4 and e5 / e7-e9 / e3 to e6
 _EIDS_PAREN = re.compile(r"\s*\((?:see\s+)?" + _IDS + r"\)", re.I)     # "(e1,e4,e5)", "(see e3)": dropped
-_EIDS_BARE = re.compile(r"\b(?:see\s+)?" + _IDS + r"\b", re.I)          # "e2 and e7 point to...": "recent news"
+_EIDS_BARE = re.compile(r"\b" + _IDS + r"\b", re.I)          # "e2 and e7 point to...": "recent news"
 
 
 def clean_rationale(text) -> str:

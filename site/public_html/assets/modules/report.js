@@ -372,6 +372,29 @@ App.register({
         + "New nuclear follows the operators' schedules, with Hinkley Point C from 2030 and Sizewell C in the late 2030s. Small modular reactors count at 40% and only once they have a site and a contract.");
     }
     const ca = P.capacity_assumptions || {};
+    // plain-English note under Figure 4: where each technology's projects come from, the record build year that caps
+    // the pace, and what is already under construction
+    function buildNote() {
+      const SRC = { 6: "the Renewable Energy Planning Database (REPD)", 16: "Global Energy Monitor's Global Nuclear Power Tracker" };
+      const NAME = { wind: "wind", solar: "solar", nuclear: "nuclear", storage: "battery storage" };
+      const list = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}` : xs[0] || "");
+      const rows = Object.entries(ca).filter(([k, v]) => NAME[k] && v && typeof v === "object").map(([k, v]) => ({ k, name: NAME[k], v }));
+      if (!rows.length) return "";
+      const out = [`How Figure ${figN} is built.`];
+      const bySrc = {};
+      rows.forEach((r) => { const s2 = SRC[+r.v.source_id]; if (s2) (bySrc[s2] = bySrc[s2] || []).push(r.name); });
+      const srcText = Object.entries(bySrc).map(([s2, names], i) => `${i ? list(names) : list(names).charAt(0).toUpperCase() + list(names).slice(1)} projects come from ${s2}`);
+      if (srcText.length) out.push(`${srcText.join(", and ")}.`);
+      const uc = rows.filter((r) => +r.v.under_construction_mw_expected > 0).map((r) => `${n0(r.v.under_construction_mw_expected)} MW of ${r.name}`);
+      if (uc.length) out.push(`Projects already under construction are expected to add about ${list(uc)}.`);
+      const pace = rows.filter((r) => +r.v.pace_limit_mw_per_year > 0).map((r) => `${n0(r.v.pace_limit_mw_per_year)} MW a year for ${r.name}`);
+      if (pace.length) out.push(`Consented and planned projects are added no faster than the most built in any single year of the last ten, which is ${list(pace)}.`);
+      if (rows.some((r) => r.k === "nuclear")) out.push("New nuclear stations follow their operators' published schedules instead.");
+      const left = rows.filter((r) => +r.v.pipeline_mw_not_delivered_by_end > 0).map((r) => `${n0(r.v.pipeline_mw_not_delivered_by_end)} MW of ${r.name}`);
+      if (left.length) out.push(`Because of that limit, ${list(left)} is still waiting to be built at the end of the forecast.`);
+      return out.join(" ");
+    }
+
     paper.append(section("Projects and capacity",
       p(`The project database holds ${fmt.big(d.counts.projects)} projects worldwide, and Table ${tabN + 1} summarises those in GB. The forecast turns the GB pipeline into a path of future capacity (Figure ${figN + 1}). Wind rises from about ${n0(drYear(y1, "wind_gw"))} GW in ${y1} to ${n0(drYear(+h10.a.slice(0, 4), "wind_gw"))} GW in ${h10.a.slice(0, 4)}, solar from ${n0(drYear(y1, "solar_gw"))} to ${n0(drYear(+h10.a.slice(0, 4), "solar_gw"))} GW, and nuclear moves from ${n0(drYear(y1, "nuclear_gw"), 1)} to ${n0(drYear(+h10.a.slice(0, 4), "nuclear_gw"), 1)} GW as the older advanced gas-cooled reactor (AGR) stations close and Hinkley Point C starts. `
         + "The chance that each project is built, and how long it takes, come from the history of consented projects by technology and size."),
@@ -397,8 +420,7 @@ App.register({
           { type: "line", label: hasServed ? "Share of demand met by low-carbon output (%, right)" : "Low-carbon share (%, right)", data: caps.map((r) => 100 * (hasServed ? +r.lowcarbon_served : +r.lowcarbon)), borderColor: INK, yAxisID: "y2", pointRadius: 2 }] },
         options: { scales: { x: { stacked: true }, y: { stacked: true, title: { display: true, text: "GW" } },
           y2: { position: "right", min: 0, max: 100, grid: { display: false }, title: { display: true, text: "%" } } } } })),
-      Object.keys(ca).length ? h("p", { class: "rnote" }, "Build assumptions. " + Object.entries(ca).slice(0, 4).map(([k, v]) =>
-        `${k.charAt(0).toUpperCase() + k.slice(1).replace("_", " ")}, ${typeof v === "object" ? Object.entries(v).filter(([, x]) => typeof x !== "object").slice(0, 4).map(([a, b]) => `${a.replace(/_/g, " ")} ${typeof b === "number" ? n0(b, 2) : b}`).join(", ") : v}`).join(". ") + ".") : null));
+      buildNote() ? h("p", { class: "rnote" }, buildNote()) : null));
 
     // ------------------------------------------------------------------ 7 PESTEL
     if (pestel) {
