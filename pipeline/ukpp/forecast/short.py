@@ -24,7 +24,7 @@ TARGET = "UK.POWER.MID.BASE"
 DRIVERS = [
     "UK.GAS.SAP.GBPMWH", "UK.GEN.SHARE.WIND", "UK.WX.WINDPOWER", "UK.WX.HDD", "UK.DEMAND.INDO",
     "UK.GEN.INTERCONNECT.NET", "UK.NESO.DEMAND.ND", "UK.NESO.EMBEDDED.SOLAR", "UK.GEN.NUCLEAR",
-    "EU.POWER.DA.FR", "EU.POWER.DA.NL", "EU.POWER.DA.NO2", "EU.GAS.STORAGE.FULL.EU",
+    "EU.GAS.STORAGE.FULL.EU",
     "UK.GAS.BURN.POWER", "UK.GAS.SUPPLY.LNG", "UK.GAS.STORAGE.OUT", "OIL.BRENT.GBP", "FX.GBPEUR",
     "NEWS.NET.7D", "NEWS.NET.30D", "NEWS.GAS_SUPPLY.30D", "NEWS.GEOPOLITICAL_CONFLICT.30D",
     "NEWS.WEATHER.30D", "NEWS.NUCLEAR.30D", "NEWS.POLICY_REGULATION.30D", "NEWS.EUROPE_POWER.30D",
@@ -130,6 +130,30 @@ def _fit_h(X: pd.DataFrame, y: pd.Series):
     return Ridge(best).fit(X.values, y.values), best
 
 
+# Tomorrow's European day-ahead prices. Each is set in the auction around 12:00 CET the day before delivery, so at an
+# origin (the end of day t) the price for day t+1 is already public. Tested 5 Dec 2026 (2018-2026, walk-forward
+# against the model without them): France and the Netherlands cut MAE by 10.6% at 1 day and 4.0% at 2 days (8.6%
+# and 4.1% in 2018-21, 11.4% and 4.0% in 2022-26), with band coverage unchanged; at 5 days and beyond they made
+# errors worse, so they are used for horizons up to EU_NEXT_MAX_H only. Adding Norway, Belgium and Germany gained
+# under one point more at 1 day and lost at 2 days. The same zones as ordinary drivers (today's price against its
+# 30-day average and 7-day change, all horizons) made MAE about 1% worse and were removed.
+EU_NEXT = {"EU.POWER.DA.FR": "fr", "EU.POWER.DA.NL": "nl"}
+EU_NEXT_MAX_H = 2
+
+
+def eu_next(panel: pd.DataFrame) -> pd.DataFrame:
+    """For each origin t: tomorrow's day-ahead price minus today's, and minus today's GB price (EUR/MWh vs GBP/MWh:
+    the currency gap is absorbed by the constant and the refits)."""
+    out = pd.DataFrame(index=panel.index)
+    for c, k in EU_NEXT.items():
+        if c not in panel:
+            continue
+        s = panel[c]
+        out[f"eu_{k}_next_minus_today"] = s.shift(-1) - s
+        out[f"eu_{k}_next_vs_gb"] = s.shift(-1) - panel[TARGET]
+    return out
+
+
 WX_CODES = {"UK.WX.WINDPOWER": "fc_windpower", "UK.WX.HDD": "fc_hdd", "UK.WX.SOLAR": "fc_solar"}
 WX_MAX_H = 7
 
@@ -196,6 +220,8 @@ def walk_forward(panel: pd.DataFrame, horizons=HORIZONS, wx: dict | None = None)
         cal = _calendar(f.index, h)
         if wx and h in wx:
             cal = pd.concat([cal, wx[h]], axis=1)
+        if h <= EU_NEXT_MAX_H:
+            cal = pd.concat([cal, eu_next(panel)], axis=1)
         for i, r0 in enumerate(refits):
             r1 = refits[i + 1] if i + 1 < len(refits) else valid_days.max() + pd.Timedelta(days=1)
             known = f.index <= r0 - pd.Timedelta(days=h)            # targets already observed at the refit date
@@ -266,6 +292,12 @@ def forecast_now(panel: pd.DataFrame, oos: pd.DataFrame, horizons=HORIZONS, wx: 
                 if k in w and np.isfinite(v):
                     w.loc[t0, k] = v
             cal = pd.concat([cal, w], axis=1)
+        if h <= EU_NEXT_MAX_H:
+            en = eu_next(panel)
+            if len(en.columns) and en.loc[t0].isna().any():
+                log.info("forecast: tomorrow's European day-ahead prices not loaded yet (published about 12:00 CET); "
+                         "the %d-day forecast uses their average instead", h)
+            cal = pd.concat([cal, en], axis=1)
         cal = cal.fillna(cal[tm].mean())
         X = pd.concat([f[keep].fillna(means), cal], axis=1)
         model, alpha = _fit_h(X[tm], target[tm])

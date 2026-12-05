@@ -8,7 +8,9 @@ config.toml [api_keys] entsoe = "...". Without a token this job is skipped.
         &in_Domain=<EIC>&out_Domain=<EIC>&periodStart=YYYYMMDDHHMM&periodEnd=YYYYMMDDHHMM   (UTC, ≤ 1 year)
 
 Daily value = mean of the day's hourly or 15-minute prices in the zone's local delivery day (EUR/MWh).
-Day-ahead prices for day D are published around 13:00 CET on D-1, so they are known before the day starts.
+Day-ahead prices for day D are published around 13:00 CET on D-1, so they are known before the day starts. The job
+therefore fetches up to tomorrow: the short-term model uses tomorrow's French and Dutch prices for its 1- and 2-day
+forecasts (forecast/short.py, EU_NEXT).
 
 Without a token the same day-ahead prices come from Energy-Charts (Fraunhofer ISE; data from ENTSO-E / SMARD,
 CC BY 4.0), which needs no registration but allows only two requests a minute. That source loads one zone-year per

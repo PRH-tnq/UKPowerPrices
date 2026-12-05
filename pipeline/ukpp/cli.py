@@ -139,7 +139,7 @@ def cmd_fetch(args):
         ("nationalgas", registry.SOURCE_ID["NGT"], lambda: nationalgas.fetch(http, lake, cfg, start, end)),
         ("neso_demand", registry.SOURCE_ID["NESO"], lambda: neso.fetch(http, lake, start)),
         ("entsoe_prices", registry.SOURCE_ID["ENTSOE"],
-         lambda: entsoe.fetch(http, lake, cfg.get("api_keys", "entsoe", default=""), start, end,
+         lambda: entsoe.fetch(http, lake, cfg.get("api_keys", "entsoe", default=""), start, date.today() + timedelta(days=1),
                               float(getattr(args, "eu_minutes", None) or cfg.get("energy_charts", "minutes", default=entsoe.EC_MINUTES)))),
         ("ons_cpi", registry.SOURCE_ID["ONS"], lambda: ons.fetch(http, lake)),
         ("desnz_solar", registry.SOURCE_ID["DESNZ"], lambda: desnz.fetch(http, lake)),

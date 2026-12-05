@@ -1,5 +1,17 @@
 # Build log
 
+## Tomorrow's European day-ahead prices in the 1- and 2-day forecasts (5 Dec 2026)
+
+With the European prices loaded (2015 onwards, all seven zones), tested on real data, walk-forward 2018-2026:
+* As ordinary drivers (today's FR, NL, NO2 price vs 30-day average and 7-day change) they made MAE about 1% worse
+  at most horizons in both 2018-21 and 2022-26: removed from `DRIVERS`.
+* Tomorrow's FR and NL prices are public at the origin (auction about 12:00 CET on the day before delivery).
+  As two features each (tomorrow minus today, tomorrow minus today's GB price) they cut MAE 10.6% at 1 day and
+  4.0% at 2 days, in both periods, with coverage unchanged; from 5 days on they hurt, so `EU_NEXT_MAX_H = 2`.
+  Short-term skill vs no-change now: 1 day 21.0% (was 11.6%), 2 days 20.0% (16.7%), 3-90 days unchanged.
+* The European prices job now fetches to tomorrow. If an update runs before tomorrow's auction results are
+  published, the 1- and 2-day forecasts use the features' average and the log says so.
+
 ## European day-ahead prices restored; winter cold tested in the short-term model (5 Dec 2026)
 
 * The French, Dutch and Norwegian day-ahead prices (short-term model drivers) were never loaded: ENTSO-E needs a
