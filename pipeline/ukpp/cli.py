@@ -70,6 +70,7 @@ def cmd_probe(args):
                       ("NESO demand", lambda: neso.probe(http)),
                       ("ENTSO-E", lambda: entsoe.probe(http, cfg.get("api_keys", "entsoe", default=""))),
                       ("GIE AGSI+", lambda: agsi.probe(http, cfg.get("api_keys", "gie", default=""))),
+                      ("News web pages", lambda: news_sources.probe_web(http)),
                       ("GDELT news", lambda: news_sources.probe_gdelt(http))):
         try:
             status, detail = fn()
@@ -183,6 +184,9 @@ def cmd_import_files(args):
     from .projects import dukes
     with runlog.job("import_dukes_5_11", registry.SOURCE_ID["DUKES"]) as j:
         j["rows"] += dukes.import_inbox(lake, cfg)
+    from .fetchers import iea_weo
+    with runlog.job("import_iea_weo", registry.SOURCE_ID["IEA_WEO"]) as j:
+        j["rows"] += iea_weo.import_inbox(lake, cfg)
     lake.save_series_defs()
 
 
@@ -242,7 +246,7 @@ def cmd_correlate(args):
 
 
 def cmd_news(args):
-    """Collect news (OilForecast archive + UK RSS [+ NYT backfill]), label it with the UKPP model, build daily features."""
+    """Collect news (OilForecast archive, RSS, web pages, Guardian, GDELT), label it with the UKPP model, build daily features."""
     cfg, lake, http = _ctx(args)
     from .news import features, label, sources
     from .news.store import NewsStore
@@ -253,6 +257,9 @@ def cmd_news(args):
         j["rows"] += sources.import_oilforecast(cfg, store)
         n, status = sources.fetch_rss(http, store)
         j["rows"] += n
+        n_w, w_status, w_since = sources.fetch_web_pages(http, store)
+        j["rows"] += n_w
+        status.update(w_status)
         n_g, g_since = sources.fetch_guardian(http, cfg, store)
         j["rows"] += n_g
         try:                                          # a GDELT outage must not stop the rest of the news job
@@ -265,8 +272,6 @@ def cmd_news(args):
         if args.verbose:
             for k, v in status.items():
                 runlog.log.info("  %-28s %s", k, v)
-        if args.backfill:
-            j["rows"] += sources.nyt_backfill(http, cfg, store, start_year=args.backfill_from)
     if args.dry_run:
         label.label(cfg, store, limit=args.limit, dry_run=True)
         return
@@ -276,10 +281,9 @@ def cmd_news(args):
     else:
         with runlog.job("news_label", sid) as j:
             since = None if args.label_all else (date.today() - timedelta(days=45))
-            if since is not None and g_since is not None:
-                since = min(since, g_since)          # label a Guardian / GDELT backfill too
-            if since is not None and args.backfill:
-                since = min(since, date(args.backfill_from, 1, 1))     # and the NYT backfill
+            for first in (g_since, w_since):     # label a Guardian / GDELT backfill and older web-page articles too
+                if since is not None and first is not None:
+                    since = min(since, first)
             j["rows"] += label.label(cfg, store, limit=args.limit, since=since)
     with runlog.job("news_features", sid) as j:
         j["rows"] += features.build(lake)
@@ -384,7 +388,7 @@ def cmd_refresh(args):
 
     save()
     args.only, args.since, args.full = None, None, False
-    args.backfill, args.dry_run, args.label_all, args.limit, args.backfill_from = False, False, False, None, 2016
+    args.dry_run, args.label_all, args.limit = False, False, None
     args.to, args.demand_growth, args.force = None, None, False
     args.target, args.max_features = "UK.POWER.MID.BASE", None
     fns = {"fetch": cmd_fetch, "import-files": cmd_import_files, "derive": cmd_derive, "news": cmd_news,
@@ -467,7 +471,7 @@ def cmd_daily(args):
     cmd_fetch(args)
     cmd_import_files(args)
     cmd_derive(args)
-    args.backfill, args.dry_run, args.label_all, args.limit, args.backfill_from = False, False, False, None, 2016
+    args.dry_run, args.label_all, args.limit = False, False, None
     cmd_news(args)
     args.to, args.demand_growth = None, None
     try:
@@ -512,8 +516,6 @@ def main(argv=None):
     p.add_argument("--max-features", type=int, default=None); p.set_defaults(fn=cmd_correlate)
     p = sp.add_parser("sync"); p.add_argument("--full", action="store_true"); p.set_defaults(fn=cmd_sync)
     p = sp.add_parser("news", help="collect news, label it with the UKPP model, build daily news features")
-    p.add_argument("--backfill", action="store_true", help="also run the NYT backfill (GB power queries, from 2016)")
-    p.add_argument("--backfill-from", type=int, default=2016, help="first year of the NYT backfill (default 2016)")
     p.add_argument("--gdelt-minutes", type=float, default=3.0,
                    help="time allowed for GDELT this run (default 3; 0 skips it; 90 to finish its backfill in one go)")
     p.add_argument("--label-all", action="store_true", help="label every unlabelled article (first run)")

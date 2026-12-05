@@ -5,9 +5,11 @@
    Alpha Vantage, Finnhub). Re-imported on every run, so whatever OilForecast collects flows in too.
    Company-specific stock news (Finnhub tickers) and the sources OilForecast already blocks as noisy are left out.
 2. UK power RSS feeds (below): GB energy press, government, gas and European power news.
-3. NYT backfill with GB power queries (`ukpp news --backfill`), quarter by quarter from 2016, resumable
-   (NYT allows 500 requests a day: about 500 are needed, so it finishes in one or two days); uses the NYT key from config.toml [api_keys] nyt or OilForecast's .env.
-   `--backfill-from YEAR` starts it later (e.g. 2026 to fill only the recent gap).
+3. Web pages without a feed (WEB_PAGES): Columbia CGEP op-eds, news and blog; Oxford Energy event reviews;
+   Euronews energy; Energy Connects Europe; World Energy News Europe. Headlines and links are read from the
+   listing page; an article's date comes from the page, its URL, or (if neither shows it) the article's own
+   published-time tag, fetched once per new article. (The NYT backfill was removed on 5 Dec 2026: NYT is ending
+   its API access. NYT articles already collected are kept.)
 4. Guardian Open Platform (free key): energy stories since May 2026, where the archive import ends.
 5. GDELT DOC 2.0 (free, no key): headlines from a fixed, politically mixed set of UK and international outlets
    (Telegraph, Times, FT, Reuters, Bloomberg, City AM, Daily Mail, Independent, BBC, Sky), so no single
@@ -17,6 +19,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 import xml.etree.ElementTree as ET
 from datetime import date, datetime
@@ -90,6 +93,7 @@ UK_FEEDS = [
     ("https://www.euractiv.com/sections/energy-environment/feed/", "Euractiv Energy"),
     ("https://renews.biz/feed/", "reNEWS"),
     ("https://www.cityam.com/feed/", "City AM"),
+    ("https://www.ft.com/eu-energy?format=rss", "FT EU Energy"),
 ]
 # Only these words make a general-news item worth labelling; energy-specific feeds are taken whole.
 ENERGY_WORDS = ("energy", "power", "electric", "gas", "lng", "wind", "solar", "nuclear", "grid", "ofgem", "price cap",
@@ -151,31 +155,6 @@ def fetch_rss(http, store: NewsStore) -> tuple[int, dict]:
     return total, status
 
 
-# --------------------------------------------------------------------------- NYT backfill
-NYT_URL = "https://api.nytimes.com/svc/search/v2/articlesearch.json"
-NYT_QUERIES = [
-    ("Britain electricity prices", "gb_power_price"),
-    ("British energy bills Ofgem", "gb_bills_ofgem"),
-    ("North Sea gas", "north_sea_gas"),
-    ("European natural gas prices", "eu_gas_price"),
-    ("Norway gas pipeline", "norway_gas"),
-    ("liquefied natural gas Europe", "lng_europe"),
-    ("Britain wind power", "gb_wind"),
-    ("France nuclear reactors outage", "fr_nuclear"),
-    ("Britain nuclear power plant", "gb_nuclear"),
-    ("Europe heat wave electricity", "eu_heat_power"),
-    ("Europe cold snap energy", "eu_cold_energy"),
-    ("European carbon emissions trading price", "eu_carbon"),
-]
-
-
-def nyt_key(cfg) -> str:
-    key = cfg.get("api_keys", "nyt", default="") or ""
-    if not key:
-        key = env_value(cfg, "NYT_API_KEY")
-    return key
-
-
 def env_value(cfg, name: str) -> str:
     """Read one value from OilForecast's .env (never logged)."""
     import os
@@ -189,56 +168,186 @@ def env_value(cfg, name: str) -> str:
     return ""
 
 
-def nyt_backfill(http, cfg, store: NewsStore, start_year: int = 2016, pages: int = 1, max_requests: int = 450) -> int:
-    key = nyt_key(cfg)
-    if not key:
-        log.info("news: no NYT key (config [api_keys] nyt or OilForecast .env) — skipping backfill")
-        return 0
-    prog_path = store.dir / "nyt_progress.json"
-    done = set(json.loads(prog_path.read_text()).get("done", [])) if prog_path.exists() else set()
-    total, requests = 0, 0
-    today = date.today()
-    for query, label in NYT_QUERIES:
-        for year in range(start_year, today.year + 1):
-            for q in range(4):
-                b = date(year, q * 3 + 1, 1)
-                if b > today:
+# --------------------------------------------------------------------------- web pages without a feed
+MONTHS = "jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec"
+_DATE_PATTERNS = [
+    re.compile(rf"\b(?:{MONTHS})[a-z]*\.?\s+\d{{1,2}},?\s+\d{{4}}\b", re.I),    # November 30, 2026
+    re.compile(rf"\b\d{{1,2}}\s+(?:{MONTHS})[a-z]*\.?,?\s+\d{{4}}\b", re.I),    # 02 Jun 2026, 30 November 2026
+    re.compile(r"\b\d{4}-\d{2}-\d{2}\b"),
+]
+# (listing page, source name, link pattern on the absolute URL, how to date an item: url | near | article)
+WEB_PAGES = [
+    ("https://www.energypolicy.columbia.edu/category/op-eds-essays/", "Columbia CGEP op-eds",
+     r"^https?://(?!(?:www\.)?energypolicy\.columbia\.edu|[^/]*(?:facebook|twitter|x|linkedin|youtube|instagram)\.com)"
+     r"[^/]+/.{12,}", "near"),
+    ("https://www.energypolicy.columbia.edu/news/?type=251&", "Columbia CGEP news",
+     r"^https?://(?![^/]*(?:facebook|twitter|x|linkedin|youtube|instagram)\.com)[^/]+/[^?#]{12,}", "near"),
+    ("https://www.energypolicy.columbia.edu/blog/", "Columbia CGEP blog",
+     r"^https?://(?:www\.)?energypolicy\.columbia\.edu/(?!category/|tag/|author/|news/|blog/|events?/|experts?/|about|"
+     r"people/|publications/|research/|contact|support|wp-)[a-z0-9-]{12,}/?$", "near"),
+    ("https://www.energy.ox.ac.uk/events/reviews-and-slides/", "Oxford Energy events",
+     r"^https?://(?:www\.)?energy\.ox\.ac\.uk/events/event/[a-z0-9-]+/?$", "near"),
+    ("https://www.euronews.com/tag/energy", "Euronews energy",
+     r"^https?://(?:www\.)?euronews\.com/(?:[a-z-]+/)*\d{4}/\d{2}/\d{2}/[a-z0-9-]+", "url"),
+    ("https://www.energyconnects.com/world/europe/?page=1", "Energy Connects",
+     r"^https?://(?:www\.)?energyconnects\.com/news/[a-z-]+/\d{4}/[a-z]+/[a-z0-9-]+/?$", "article"),
+    ("https://www.worldenergynews.com/news/energy/europe", "World Energy News",
+     r"^https?://(?:www\.)?worldenergynews\.com/news/[a-z0-9-]+-\d{5,}/?$", "article"),
+]
+WEB_ARTICLE_FETCHES = 40            # per page per run: dating new articles from their own page
+_A = re.compile(r"<a\b([^>]*)>(.*?)</a>", re.S | re.I)
+_HREF = re.compile(r"""href\s*=\s*["']([^"']+)["']""", re.I)
+_ATTR_TITLE = re.compile(r"""(?:title|aria-label)\s*=\s*["']([^"']{20,})["']""", re.I)
+_SKIP_TITLES = re.compile(r"^(read more|learn more|more|view|watch|listen|download|subscribe|share)\b", re.I)
+
+
+def _find_date(text: str, last: bool = False, with_pos: bool = False):
+    """The first (or last) date printed in `text` (with its position when asked)."""
+    best = None
+    for pat in _DATE_PATTERNS:
+        for m in pat.finditer(text):
+            d = pd.to_datetime(m.group(0).replace(",", " ").replace(".", " "), errors="coerce", dayfirst=True)
+            if pd.isna(d) or not 2000 < d.year < 2100:
+                continue
+            if best is None or (m.start() > best[0] if last else m.start() < best[0]):
+                best = (m.start(), d)
+    if with_pos:
+        return best
+    return best[1] if best else None
+
+
+def parse_listing(html: str, base: str, link_re: str, how: str) -> pd.DataFrame:
+    """Headline links on a listing page: one row per article URL (the longest anchor text wins). Dated from the URL
+    (`how` = "url"), or from the date printed next to each link ("near"): a page prints dates either before or after
+    its headlines, so the side is decided for the whole page from its last article, after which no other
+    article's date can follow."""
+    from html import unescape
+    from urllib.parse import urljoin
+    pat = re.compile(link_re, re.I)
+    rows = []
+    for m in _A.finditer(html or ""):
+        h = _HREF.search(m.group(1))
+        if not h:
+            continue
+        url = urljoin(base, unescape(h.group(1).strip()))
+        if not pat.search(url) or url.rstrip("/") == base.rstrip("/"):
+            continue
+        title = unescape(_strip_html(m.group(2)))
+        if len(title) < 20:
+            t2 = _ATTR_TITLE.search(m.group(1))
+            title = unescape(t2.group(1)).strip() if t2 else title
+        if len(title) < 20 or _SKIP_TITLES.match(title):
+            continue
+        d_url = d_after = d_before = None
+        if how == "url":
+            u = re.search(r"/(\d{4})/(\d{2})/(\d{2})/", url)
+            d_url = pd.Timestamp(f"{u.group(1)}-{u.group(2)}-{u.group(3)}") if u else None
+        elif how == "near":
+            nxt = _A.search(html, m.end())                      # stop at the next link so as not to borrow its date
+            stop = min(m.end() + 700, nxt.start() if nxt else len(html))
+            after = _strip_html(html[m.end():stop])
+            before = _strip_html(html[max(0, m.start() - 700):m.start()])
+            d_after = _find_date(after[:250])
+            d_before = _find_date(before[-250:], last=True)
+            inside = _find_date(title)                        # a card link that wraps the headline and its date
+            if inside is not None:
+                d_after = d_before = inside
+                for dp in _DATE_PATTERNS:
+                    title = dp.sub("", title)
+                title = re.sub(r"\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b", "", title, flags=re.I)
+                title = re.sub(r"\s{2,}", " ", title).strip(" -|,")
+        rows.append({"url": url, "title": title[:300], "d_url": d_url, "d_after": d_after, "d_before": d_before})
+    if not rows:
+        return pd.DataFrame(columns=["url", "title", "pub_date"])
+    df = pd.DataFrame(rows)
+    if how == "near":
+        dated = df[df["d_after"].notna() | df["d_before"].notna()]
+        side = "d_after" if len(dated) and pd.notna(dated["d_after"].iloc[-1]) else "d_before"
+        df["pub_date"] = df[side]
+    else:
+        df["pub_date"] = df["d_url"]
+    df["tlen"] = df["title"].str.len()
+    df = (df.sort_values(["url", "pub_date", "tlen"], ascending=[True, True, False], na_position="last")
+            .groupby("url", sort=False).agg(title=("title", "first"), pub_date=("pub_date", "first")).reset_index())
+    if how == "near":                    # on these pages every article shows a date; links without one are navigation
+        df = df[df["pub_date"].notna()]
+    return df[["url", "title", "pub_date"]].reset_index(drop=True)
+
+
+_PUBLISHED = [re.compile(p, re.I) for p in (
+    r"""<meta[^>]+(?:property|name|itemprop)\s*=\s*["'](?:article:published_time|datePublished|publish[-_]?date|date|dc\.date|pubdate)["'][^>]*content\s*=\s*["']([^"']+)["']""",
+    r"""<meta[^>]+content\s*=\s*["']([^"']+)["'][^>]*(?:property|name|itemprop)\s*=\s*["'](?:article:published_time|datePublished|publish[-_]?date|date|dc\.date|pubdate)["']""",
+    r'"datePublished"\s*:\s*"([^"]+)"',
+    r"""<time[^>]+datetime\s*=\s*["']([^"']+)["']""")]
+
+
+def article_date(html: str):
+    for p in _PUBLISHED:
+        m = p.search(html or "")
+        if m:
+            d = pd.to_datetime(m.group(1), errors="coerce", utc=True)
+            if pd.notna(d):
+                return d.tz_localize(None)
+    return _find_date(_strip_html((html or "")[:20000]))
+
+
+def _get_text(http, url: str) -> str:
+    get = getattr(http, "get_once", None) or http.get     # one try: a dead page is skipped fast
+    raw = get(url, as_json=False, timeout=25)
+    return raw.decode("utf-8", errors="replace") if isinstance(raw, (bytes, bytearray)) else str(raw)
+
+
+def fetch_web_pages(http, store: NewsStore, sleep=time.sleep) -> tuple[int, dict, object]:
+    """Every WEB_PAGES listing once a run. New articles (not yet in the store) that the listing does not date are
+    dated from their own page; if that fails they get today's date (they were new today)."""
+    from .store import uid_for
+    have = set(store.articles()["uid"])
+    total, status, first = 0, {}, None
+    today = pd.Timestamp(date.today())
+    for page, name, link_re, how in WEB_PAGES:
+        try:
+            df = parse_listing(_get_text(http, page), page, link_re, how)
+            df = df[[uid_for(u, "", "") not in have for u in df["url"]]] if len(df) else df
+            fetched = 0
+            for i in df.index:
+                if pd.notna(df.at[i, "pub_date"]) or how == "url":
                     continue
-                e = (pd.Timestamp(b) + pd.offsets.QuarterEnd(0)).date()
-                for page in range(pages):
-                    k = f"{label}|{year}Q{q + 1}|{page}"
-                    if k in done:
-                        continue
-                    if requests >= max_requests:
-                        prog_path.write_text(json.dumps({"done": sorted(done)}))
-                        log.info("news: NYT backfill paused after %d requests (daily limit); run again tomorrow", requests)
-                        return total
-                    try:
-                        js = http.get(NYT_URL, params={"q": query, "begin_date": b.strftime("%Y%m%d"),
-                                                       "end_date": e.strftime("%Y%m%d"), "sort": "newest", "page": page,
-                                                       "api-key": key}, timeout=30)
-                    except Exception as ex:
-                        log.warning("news: NYT %s %s page %d: %s", label, b, page, str(ex)[:120])
-                        time.sleep(15)
-                        continue
-                    requests += 1
-                    docs = (js.get("response") or {}).get("docs") or []
-                    rows = [{"pub_date": d.get("pub_date", "")[:10], "title": (d.get("headline") or {}).get("main", ""),
-                             "description": f"{d.get('abstract') or ''} {d.get('lead_paragraph') or ''}".strip()[:600],
-                             "url": d.get("web_url", ""), "source": "NYT", "query": f"nyt_uk:{label}", "origin": "nyt_uk"}
-                            for d in docs]
-                    total += store.add_articles(pd.DataFrame(rows))
-                    if e < today:                     # the current quarter is re-read next time
-                        done.add(k)
-                    time.sleep(12.5)                  # NYT allows 5 requests a minute and 500 a day
-                    if len(docs) < 10:
-                        for p2 in range(page + 1, pages):   # no further pages exist
-                            if e < today:
-                                done.add(f"{label}|{year}Q{q + 1}|{p2}")
-                        break
-        prog_path.write_text(json.dumps({"done": sorted(done)}))
-    log.info("news: NYT backfill %d new articles from %d requests", total, requests)
-    return total
+                if fetched >= WEB_ARTICLE_FETCHES:
+                    break
+                try:
+                    sleep(1.0)
+                    df.at[i, "pub_date"] = article_date(_get_text(http, df.at[i, "url"]))
+                except Exception:
+                    pass
+                fetched += 1
+            if len(df):
+                df["pub_date"] = df["pub_date"].where(df["pub_date"].notna(), today)
+                df = df.assign(description="", source=name, query="web", origin="web")
+            n = store.add_articles(df)
+            if n:
+                d0 = pd.to_datetime(df["pub_date"]).min().date()
+                first = d0 if first is None else min(first, d0)
+            status[name] = f"ok, {len(df)} new links, {n} added"
+            total += n
+        except Exception as e:
+            status[name] = f"error: {type(e).__name__}: {str(e)[:80]}"
+    bad = [k for k, v in status.items() if v.startswith("error")]
+    log.info("news: web pages %d new articles from %d pages%s", total, len(WEB_PAGES) - len(bad),
+             f"; failed: {', '.join(bad)}" if bad else "")
+    return total, status, first
+
+
+def probe_web(http):
+    """Each listing page once: how many dated headlines it shows (no article pages fetched)."""
+    parts, ok = [], 0
+    for page, name, link_re, how in WEB_PAGES:
+        try:
+            df = parse_listing(_get_text(http, page), page, link_re, how)
+            parts.append(f"{name} {len(df)}")
+            ok += bool(len(df))
+        except Exception as e:
+            parts.append(f"{name} failed ({type(e).__name__})")
+    return ("ok" if ok == len(WEB_PAGES) else "error" if not ok else "part"), "headlines: " + "; ".join(parts)
 
 
 # --------------------------------------------------------------------------- GDELT DOC 2.0

@@ -301,12 +301,24 @@ def backtest(df: pd.DataFrame, horizons=(3, 6, 12, 24), min_train: int = 36) -> 
             tgt = months[h - 1]
             if tgt in d.index:
                 a = float(d.loc[tgt, "price"])
-                rows.append({"origin": T, "h": h, "actual": a, "model": p50[h - 1], "naive": naive,
-                             "inside80": p10[h - 1] <= a <= p90[h - 1]})
+                q50 = p50[h - 1]
+                rows.append({"origin": T, "h": h, "actual": a, "model": q50, "naive": naive,
+                             "inside80": p10[h - 1] <= a <= p90[h - 1],
+                             "band_ratio": (a - q50) / max(p90[h - 1] - q50, 1e-6) if a >= q50
+                             else (q50 - a) / max(q50 - p10[h - 1], 1e-6)})
     r = pd.DataFrame(rows)
     if r.empty:
         return r
     g = r.groupby("h")
-    return pd.DataFrame({"n": g.size(), "mae": g.apply(lambda x: (x["model"] - x["actual"]).abs().mean()),
-                         "mae_naive": g.apply(lambda x: (x["naive"] - x["actual"]).abs().mean()),
-                         "coverage80": g["inside80"].mean()}).assign(skill=lambda x: 1 - x["mae"] / x["mae_naive"])
+    out = pd.DataFrame({"n": g.size(), "mae": g.apply(lambda x: (x["model"] - x["actual"]).abs().mean()),
+                        "mae_naive": g.apply(lambda x: (x["naive"] - x["actual"]).abs().mean()),
+                        "coverage80_raw": g["inside80"].mean()}).assign(skill=lambda x: 1 - x["mae"] / x["mae_naive"])
+    # band calibration as for the hourly model: the live bands are widened by the factor that would have held 80%
+    # of these outcomes; the coverage reported judges each outcome against a factor from earlier outcomes only
+    out.attrs["band_scale"] = float(np.clip(np.quantile(r["band_ratio"], 0.8), 1.0, 3.0))
+    r = r.sort_values("origin").reset_index(drop=True)
+    seen = r["origin"] + pd.to_timedelta(r["h"] * 30.44, unit="D")
+    sc = pd.Series([float(np.clip(np.quantile(r.loc[seen <= o, "band_ratio"], 0.8), 1.0, 3.0))
+                    if int((seen <= o).sum()) >= 8 else np.nan for o in r["origin"]])
+    out["coverage80"] = r.assign(inside=(r["band_ratio"] <= sc).where(sc.notna())).groupby("h")["inside"].mean()
+    return out

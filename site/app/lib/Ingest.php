@@ -15,7 +15,7 @@ final class Ingest
         'project_attribute', 'project_link', 'ingest_log', 'analysis_run', 'correlation_result',
         'correlation_rolling', 'granger_result', 'forecast_point', 'forecast_skill', 'forecast_driver', 'news_item',
         'outlook_model', 'outlook_value', 'outlook_synthesis', 'outlook_meta', 'pestel_factor', 'pestel_effect',
-        'pestel_run', 'pestel_item', 'pestel_score', 'pestel_cat_year', 'pestel_total', 'forecast_ledger',
+        'pestel_run', 'pestel_item', 'pestel_score', 'pestel_cat_year', 'pestel_total', 'forecast_ledger', 'iea_weo',
     ];
     private const DELETABLE = [
         'observation_daily' => ['series_id'],
@@ -31,6 +31,7 @@ final class Ingest
         'pestel_factor'     => ['category'],
         'pestel_effect'     => ['category'],
         'pestel_run'        => ['id'],
+        'iea_weo'           => ['scenario'],
     ];
 
     public static function handle(): never

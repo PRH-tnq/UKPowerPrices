@@ -60,6 +60,7 @@ def dataset(lake, real_year: int, mdf: pd.DataFrame | None = None) -> pd.DataFra
                      .set_index(["settlement_date", "settlement_period"]))
     hh = pd.concat(parts, axis=1, join="inner").reset_index()
     hh = hh[hh["settlement_date"] >= pd.Timestamp(FIT_FROM)].dropna()
+    hh = hh[~((hh["wind_tx"] == 0) & (hh["nuclear"] == 0))]          # FUELHH publication outages stored as 0
     if len(hh) < MIN_HALF_HOURS:
         return None
     mdf = mdf if mdf is not None else F.monthly_inputs(lake, real_year=real_year)
@@ -281,7 +282,15 @@ def backtest(hh: pd.DataFrame, mdf: pd.DataFrame, horizons=(3, 6, 12, 24), start
     # band calibration: widen the simulated spread around the median by the factor that would have put 80% of
     # these outcomes inside the 10-90% band (never narrower than simulated, at most 3x)
     out.attrs["band_scale"] = float(np.clip(np.quantile(r["band_ratio"], 0.8), 1.0, 3.0))
-    out["coverage80_calibrated"] = g["band_ratio"].apply(lambda x: float((x <= out.attrs["band_scale"]).mean()))
+    # the coverage reported is out of sample: each outcome is judged against a band scaled only from outcomes
+    # already known at its origin (at least 8), as the short-term bands are; scaling with all outcomes and then
+    # counting the same outcomes would give 80% by construction
+    r = r.sort_values("origin").reset_index(drop=True)
+    seen = r["origin"] + pd.to_timedelta(r["h"] * 30.44, unit="D")
+    sc = pd.Series([float(np.clip(np.quantile(r.loc[seen <= o, "band_ratio"], 0.8), 1.0, 3.0))
+                    if int((seen <= o).sum()) >= 8 else np.nan for o in r["origin"]])
+    r["inside_cal"] = (r["band_ratio"] <= sc).where(sc.notna())
+    out["coverage80_calibrated"] = r.groupby("h")["inside_cal"].mean()
     log.info("hourly model backtest (band scale %.2f):\n%s", out.attrs["band_scale"], out.round(2).to_string())
     return out
 

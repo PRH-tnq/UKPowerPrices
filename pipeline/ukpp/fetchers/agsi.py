@@ -62,6 +62,11 @@ def parse(js, area: str) -> pd.DataFrame:
     rows = []
     for item in (js or {}).get("data") or []:
         day = item.get("gasDayStart")
+        try:                                # 0% full with 0 TWh in store = not reported that day (seen for GB)
+            if float(item.get("full") or 0) == 0 and float(item.get("gasInStorage") or 0) == 0:
+                continue
+        except (TypeError, ValueError):
+            pass
         for f in FIELDS:
             v = item.get(f)
             if v in (None, "", "-"):
@@ -88,11 +93,35 @@ def _pages(http, key, params, d0: date, d1: date):
         time.sleep(1.1)                     # stay well under 60 calls a minute
 
 
+def clean_gaps(lake) -> int:
+    """Remove days stored as 0% full and 0 TWh (reporting gaps) from the lake; returns the days removed."""
+    removed = 0
+    for area in AREAS:
+        codes = [code(area, f) for f in FIELDS]
+        d = lake.read_daily(codes=codes)
+        if d.empty:
+            continue
+        w = d.pivot_table(index="obs_date", columns="series_code", values="value")
+        full, stock = code(area, "full"), code(area, "gasInStorage")
+        if full not in w or stock not in w:
+            continue
+        gap = set(w.index[(w[full] == 0) & (w[stock] == 0)])
+        if not gap:
+            continue
+        keep = d[~d["obs_date"].isin(gap)]
+        lake.write_daily(keep[["series_code", "obs_date", "value"]], replace_series=True)
+        removed += len(gap)
+    if removed:
+        log.info("GIE AGSI+: %d days reported as 0%% full and 0 TWh removed as reporting gaps", removed)
+    return removed
+
+
 def fetch(http, lake, key: str, start: date, end: date) -> int:
     if not key:
         log.info("GIE AGSI+: no api key in config.toml [api_keys] gie — skipping European gas storage")
         return 0
     define_all()
+    clean_gaps(lake)
     total = 0
     for area, (params, label) in AREAS.items():
         last = lake.last_date(code(area, "full"))

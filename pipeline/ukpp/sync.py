@@ -255,6 +255,7 @@ def run(cfg, lake, full: bool = False, analysis_dir=None) -> dict:
         stats.update(_sync_outlook(sink, lake, full))
         stats.update(_sync_pestel(sink, lake))
         stats.update(_sync_ledger(sink, lake, full))
+        stats.update(_sync_iea(sink, lake, full))
 
         # job log (every job from every run since the last sync)
         from . import runlog
@@ -422,6 +423,22 @@ def _sync_outlook(sink, lake, full: bool) -> dict:
 
 
 KEEP_PESTEL_RUNS = 10
+
+
+def _sync_iea(sink, lake, full: bool) -> dict:
+    """Replace the IEA World Energy Outlook table when a new file was imported (about 400 rows)."""
+    from .fetchers import iea_weo
+    st = lake.state()
+    t = iea_weo.read(lake)
+    if t.empty or not (st.get("iea_weo_pending") or full):
+        return {}
+    cols = iea_weo.COLUMNS
+    sink.delete_in("iea_weo", "scenario", ["CPS", "STEPS", "NZE"])
+    n = sink.upsert("iea_weo", cols, _rows(t, cols), ["scenario", "item", "year"])
+    st = lake.state()
+    st["iea_weo_pending"] = False
+    lake.save_state(st)
+    return {"iea_weo": n}
 
 
 def _sync_pestel(sink, lake) -> dict:

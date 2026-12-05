@@ -56,5 +56,24 @@ def main():
     print("[ok] build-out: censored build curve, chance and wait by consent age, nuclear schedule; served share <= 100%")
 
 
+def rollup_never_negative():
+    """An end dated before its start (source data error) must not push a stock below zero."""
+    from ukpp.projects import rollup as R
+    p = pd.DataFrame({"id": [1, 2], "tech_group": ["SOLAR", "SOLAR"], "status": ["operating", "construction"],
+                      "qty": [10.0, 20.0]})
+    dates = pd.DataFrame({"first_mention": [pd.Timestamp("2020-06-01"), pd.Timestamp("2021-01-01")],
+                          "commissioned": [pd.Timestamp("2020-01-01"), pd.NaT],          # built before first mention
+                          "construction_start": [pd.Timestamp("2020-03-01"), pd.Timestamp("2022-01-01")],
+                          "cancelled": [pd.NaT, pd.Timestamp("2021-06-01")]},          # cancelled before start
+                         index=pd.Index([1, 2], dtype="int64"))
+    ev = R._events(p, dates, pd.Timestamp("2015-01-01"), pd.Timestamp("2026-12-01"))
+    for metric in ("PIPE", "CONS"):
+        e = ev[ev["metric"] == metric].sort_values(["date", "delta"], ascending=[True, False])
+        stock = e["delta"].cumsum()
+        assert stock.min() >= -1e-9 and abs(stock.iloc[-1]) < 1e-9, (metric, e)
+    print("[ok] rollup: windows that end before they start close at once; stocks never go below zero")
+
+
 if __name__ == "__main__":
     main()
+    rollup_never_negative()

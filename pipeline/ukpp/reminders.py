@@ -4,6 +4,7 @@ Each Update (in `ukpp outlook`) works out the list and stores it with the outloo
 
     worldbank_cmo     a new World Bank Commodity Markets Outlook is due (from 28 April and 28 October) and not loaded
     dukes_5_11        a new DUKES power station list is due (from 1 August) and not loaded
+    iea_weo           a new IEA World Energy Outlook dataset is due (from 15 November), once one has been loaded
     consultants       an Aurora / Cornwall Insight edition is older than outlook.max_age_months and no longer used
     forwards          the newest forward curve is older than forecast.forward_max_age_days, so it does not anchor gas
     synthesis_outside the Synthesis has no current outside forecast (all older than outlook.max_age_months)
@@ -30,6 +31,10 @@ def collect(cfg, lake, today: date | None = None, synthesis_included: list | Non
     r = dukes.reminder(lake, today)
     if r:
         out.append({**r, "level": "action"})
+    from .fetchers import iea_weo
+    r = iea_weo.reminder(lake, today)
+    if r:
+        out.append({**r, "level": "info"})
     tp = Store(lake.root).read()
     if len(tp):
         tp = tp.assign(vintage=pd.to_datetime(tp["vintage"]))

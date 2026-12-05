@@ -1,5 +1,7 @@
 /* Report: a print-ready GB power price report built from the live model (report.data), with charts and narrative.
-   Print / Save as PDF uses the browser's print dialog (A4); Download HTML keeps the charts as images. */
+   View as PDF opens the browser's print view (A4: Save as PDF, or print); Download Word builds an editable .docx
+   in the browser (headings, real tables, charts as pictures) with the docx library (assets/vendor, MIT), loaded on
+   first use; Download HTML keeps the charts as images. */
 App.register({
   id: "report",
   async mount(view) {
@@ -15,7 +17,8 @@ App.register({
     try { d = await api("report.data"); } catch (e) { paper.innerHTML = ""; App.errorBox(paper, e); return; }
     paper.innerHTML = "";
     bar.append(M.toggle(), h("span", { class: "spacer" }),
-      h("button", { class: "btn primary", onclick: () => window.print() }, "Print / Save as PDF"),
+      h("button", { class: "btn primary", title: "Opens the print view: choose Save as PDF to keep a PDF copy", onclick: () => window.print() }, "View as PDF"),
+      h("button", { class: "btn", title: "An editable Word document with the same text, tables and charts", onclick: (e) => downloadWord(e.currentTarget) }, "Download Word"),
       h("button", { class: "btn", onclick: () => downloadHtml() }, "Download HTML"), App.snapshotButton());
 
     // ------------------------------------------------------------------ helpers
@@ -403,6 +406,31 @@ App.register({
           "⚑ UKPP differs from the other models' median by more than the 20% threshold. Older editions are flagged on the Synthesis page.")));
     }
 
+    // ------------------------------------------------------------------ world context (IEA World Energy Outlook)
+    const iea = d.iea || [];
+    if (iea.length) {
+      const IV = (sc, item, y) => { const r = iea.find((x) => x.scenario === sc && x.item === item && +x.year === y); return r ? +r.value : NaN; };
+      const ed = Math.max(...iea.map((x) => +x.edition));
+      const yNow = Math.max(...iea.filter((x) => x.scenario === "STEPS" && +x.year <= ed).map((x) => +x.year));
+      const share = (sc, item, y) => IV(sc, item, y) / IV(sc, "GEN.TOTAL", y);
+      const sw = (sc, y) => IV(sc, "CAP.SOLAR", y) + IV(sc, "CAP.WIND", y);
+      const cols = [["STEPS", 2035], ["CPS", 2035], ["NZE", 2035], ["STEPS", 2050]];
+      const rows = [
+        ["World gas demand (EJ)", (sc, y) => n0(IV(sc, "TES.GAS", y))],
+        ["Gas burned for power (EJ)", (sc, y) => n0(IV(sc, "POWER.GAS", y))],
+        ["Gas share of electricity", (sc, y) => n0(100 * share(sc, "GEN.GAS", y)) + "%"],
+        ["Renewable share of electricity", (sc, y) => n0(100 * share(sc, "GEN.RENEW", y)) + "%"],
+        ["Solar and wind capacity (GW)", (sc, y) => n0(sw(sc, y))],
+        ["Battery storage (GW)", (sc, y) => n0(IV(sc, "CAP.BATTERY", y))],
+        ["CO2 per kWh of electricity (g)", (sc, y) => n0(IV(sc, "CO2.POWER_INTENSITY", y))]];
+      const g0 = IV("STEPS", "TES.GAS", yNow), chg = (sc) => IV(sc, "TES.GAS", 2035) / g0 - 1;
+      paper.append(section("World context: IEA World Energy Outlook",
+        p(`The IEA's World Energy Outlook ${ed} sets out three paths for the world energy system. In the two based on policy (Stated Policies, STEPS, and Current Policies, CPS) world gas demand is still ${chg("STEPS") >= 0 ? "higher" : "lower"} in 2035 than in ${yNow} (${pct(chg("STEPS"))} and ${pct(chg("CPS"))}), so Europe keeps competing with Asia for LNG cargoes; only the Net Zero path (NZE) has it falling sharply (${pct(chg("NZE"))}). Solar and wind capacity more than doubles by 2035 in every path, and battery storage grows six- to elevenfold.`),
+        T(`World energy indicators, ${yNow} and by scenario (IEA WEO ${ed})`, tbl(["", String(yNow), ...cols.map(([sc, y]) => `${y} ${sc}`)],
+          rows.map(([label, f]) => [label, f("STEPS", yNow), ...cols.map(([sc, y]) => f(sc, y))])),
+          "World totals, for context; not an input to the UKPP price model (the free dataset has no prices or GB detail). Source: IEA, World Energy Outlook.")));
+    }
+
     // ------------------------------------------------------------------ 10 the forecast
     const hzChart = chart(260, { type: "line", data: { labels: cen.map((r) => mon(r.m)), datasets: [
       { label: "90%", data: cen.map((r) => r.p90), borderColor: "transparent", backgroundColor: C.band, fill: "+1", pointRadius: 0 },
@@ -439,7 +467,9 @@ App.register({
     // ------------------------------------------------------------------ appendix
     paper.append(section("Appendix: data sources and glossary",
       T("Data sources", tbl(["Source", "Publisher", "Series", "Latest data", "Licence"],
-        d.sources.map((s) => [s.name, s.publisher || "", n0(s.n_series), s.last_date ? fmt.date(s.last_date) : "–", h("span", { class: "small" }, s.licence || "")]))),
+        [...d.sources.map((s) => [s.name, s.publisher || "", n0(s.n_series), s.last_date ? fmt.date(s.last_date) : "–", h("span", { class: "small" }, s.licence || "")]),
+         ...((d.iea || []).length ? [["IEA World Energy Outlook, Annex A (World)", "International Energy Agency", "table",
+           `${Math.max(...d.iea.map((x) => +x.edition))} edition`, h("span", { class: "small" }, "IEA free dataset; attribution required")]] : [])])),
       T("Glossary", tbl(["Term", "Meaning"], [
         ["Baseload price", "The average day-ahead price for delivery across all 24 hours (GB, £/MWh)."],
         ["SAP", "System Average Price of gas on the National Gas system, £/MWh thermal."],
@@ -454,6 +484,144 @@ App.register({
     // contents
     for (const [id, t] of sections) toc.append(h("li", {}, h("a", { href: `#${id}`, onclick: (e) => { e.preventDefault(); paper.querySelector("#" + id).scrollIntoView(); } }, t)));
 
+
+    // ------------------------------------------------------------------ Word (.docx)
+    function loadDocx() {
+      if (window.docx) return Promise.resolve(window.docx);
+      return new Promise((resolve, reject) => {
+        const s = document.createElement("script");
+        s.src = "assets/vendor/docx.iife.js?v=" + encodeURIComponent((App.BOOT && App.BOOT.version) || "1");
+        s.onload = () => (window.docx ? resolve(window.docx) : reject(new Error("Word library did not load")));
+        s.onerror = () => reject(new Error("Could not load assets/vendor/docx.iife.js"));
+        document.head.appendChild(s);
+      });
+    }
+
+    async function downloadWord(btn) {
+      const label = btn ? btn.textContent : "";
+      if (btn) { btn.disabled = true; btn.textContent = "Building Word file…"; }
+      try {
+        const D = await loadDocx();
+        const blob = await D.Packer.toBlob(buildWord(D));
+        const a = h("a", { href: URL.createObjectURL(blob), download: `UKPP_report_${asOf}.docx` });
+        document.body.appendChild(a); a.click(); a.remove();
+      } catch (e) {
+        App.toast ? App.toast("Word export failed: " + e.message, "error") : alert("Word export failed: " + e.message);
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = label; }
+      }
+    }
+
+    function buildWord(D) {
+      const FONT = "Calibri", INKW = "1D2433", MUTEDW = "5B6475", ACCENT = "2F5BEA", LINEW = "D5D9E0";
+      const PAGE_W = 9638;                                   // A4 text width at 2 cm margins, twips
+      const clean = (t) => (t || "").replace(/\s+/g, " ");
+      // inline content -> runs (bold, italic, formula font), keeping the words exactly as on screen
+      const runs = (node, st = {}) => {
+        const out = [];
+        node.childNodes.forEach((c) => {
+          if (c.nodeType === 3) { const t = clean(c.textContent); if (t) out.push(new D.TextRun({ text: t, bold: st.b, italics: st.i, size: st.size, color: st.color, font: st.font || FONT })); return; }
+          if (c.nodeType !== 1) return;
+          const tag = c.tagName.toLowerCase(), cls = c.classList;
+          if (tag === "br") { out.push(new D.TextRun({ break: 1 })); return; }
+          const s2 = { ...st };
+          if (tag === "strong" || tag === "b" || tag === "th") s2.b = true;
+          if (tag === "em" || tag === "i") s2.i = true;
+          if (cls.contains("rmath")) { s2.i = true; s2.font = "Cambria Math"; }
+          if (cls.contains("muted") || cls.contains("small") || tag === "small") { s2.color = MUTEDW; s2.size = 18; }
+          out.push(...runs(c, s2));
+        });
+        return out;
+      };
+      const para = (node, opt = {}) => new D.Paragraph({ children: runs(node, opt.st || {}), spacing: { after: opt.after ?? 120 }, ...opt.p });
+      const textPara = (t, st = {}, p = {}) => new D.Paragraph({ children: [new D.TextRun({ text: t, font: FONT, ...st })], spacing: { after: 120 }, ...p });
+
+      const image = (cv) => {
+        const url = cv.toDataURL("image/png");
+        const bin = atob(url.split(",")[1]); const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const w = 620, hgt = Math.round(w * (cv.height / Math.max(cv.width, 1)));
+        return new D.Paragraph({ children: [new D.ImageRun({ type: "png", data: bytes, transformation: { width: w, height: hgt } })], spacing: { after: 60 } });
+      };
+
+      const table = (tb, opt = {}) => {
+        const trs = [...tb.querySelectorAll("tr")];
+        if (!trs.length) return null;
+        // column widths from the layout on screen, so wide narrative columns stay wide
+        const first = [...trs[0].children], totalPx = first.reduce((s, c) => s + (c.getBoundingClientRect().width || 1), 0) || 1;
+        // at least 1.3 cm a column (years and category names must not wrap mid-word), then rescaled to the page
+        const raw = first.map((c) => Math.max(740, PAGE_W * (c.getBoundingClientRect().width || 1) / totalPx));
+        const k = PAGE_W / raw.reduce((x, y) => x + y, 0);
+        const widths = raw.map((w) => Math.round(w * k));
+        const border = { style: D.BorderStyle.SINGLE, size: 4, color: LINEW }, none = { style: D.BorderStyle.NONE, size: 0, color: "FFFFFF" };
+        const rows = trs.map((tr) => {
+          const head = tr.parentElement.tagName === "THEAD" || [...tr.children].every((c) => c.tagName === "TH") && !opt.meta;
+          return new D.TableRow({ tableHeader: head, children: [...tr.children].map((c, j) => new D.TableCell({
+            width: { size: widths[j] || widths[widths.length - 1], type: D.WidthType.DXA },
+            margins: { top: 40, bottom: 40, left: 80, right: 80 },
+            borders: { top: none, left: none, right: none, bottom: head ? { style: D.BorderStyle.SINGLE, size: 10, color: INKW } : border },
+            children: [new D.Paragraph({ alignment: c.classList.contains("num") ? D.AlignmentType.RIGHT : D.AlignmentType.LEFT,
+              children: runs(c, { size: 18, b: head || c.tagName === "TH" }) })] })) });
+        });
+        return new D.Table({ width: { size: PAGE_W, type: D.WidthType.DXA }, columnWidths: widths, rows });
+      };
+
+      const out = [];
+      const walk = (node) => {
+        node.childNodes.forEach((c) => {
+          if (c.nodeType === 3) { const t = clean(c.textContent).trim(); if (t) out.push(textPara(t)); return; }
+          if (c.nodeType !== 1) return;
+          const tag = c.tagName.toLowerCase(), cls = c.classList;
+          if (cls.contains("no-print")) return;
+          if (tag === "h1") out.push(new D.Paragraph({ heading: D.HeadingLevel.TITLE, children: runs(c), spacing: { after: 160 } }));
+          else if (tag === "h2") out.push(new D.Paragraph({ heading: D.HeadingLevel.HEADING_1, children: runs(c), pageBreakBefore: out.length > 0, spacing: { after: 160 } }));
+          else if (tag === "h3") out.push(new D.Paragraph({ heading: D.HeadingLevel.HEADING_2, children: runs(c) }));
+          else if (tag === "p") out.push(para(c, cls.contains("rnote") || cls.contains("rdisc") ? { st: { size: 18, color: MUTEDW } }
+            : cls.contains("rsub") ? { st: { size: 26, color: MUTEDW }, after: 280 } : {}));
+          else if (tag === "ul" || tag === "ol") {
+            [...c.children].forEach((li, k) => out.push(new D.Paragraph({ children: [...(tag === "ol" ? [new D.TextRun({ text: `${k + 1}. `, font: FONT })] : []), ...runs(li)],
+              bullet: tag === "ul" ? { level: 0 } : undefined, indent: tag === "ol" ? { left: 360 } : undefined, spacing: { after: 80 } })));
+          }
+          else if (tag === "table") { const t = table(c, { meta: cls.contains("rmeta") }); if (t) out.push(t, textPara("", {}, { spacing: { after: 60 } })); }
+          else if (tag === "figure") {
+            c.querySelectorAll("canvas").forEach((cv) => out.push(image(cv)));
+            const cap = c.querySelector("figcaption");
+            if (cap) out.push(para(cap, { st: { size: 18 }, after: 200 }));
+          }
+          else if (tag === "canvas") out.push(image(c));
+          else if (cls.contains("rcap")) out.push(para(c, { st: { size: 19 }, after: 60, p: { keepNext: true } }));
+          else if (cls.contains("rbrand")) out.push(textPara(c.textContent.trim().toUpperCase(), { bold: true, color: ACCENT, size: 20 }));
+          else if (cls.contains("rkeys")) {
+            const cells = [...c.children].map((k) => new D.TableCell({ width: { size: Math.round(PAGE_W / 4), type: D.WidthType.DXA },
+              margins: { top: 80, bottom: 80, left: 100, right: 100 },
+              borders: { top: { style: D.BorderStyle.SINGLE, size: 18, color: ACCENT }, left: { style: D.BorderStyle.SINGLE, size: 4, color: LINEW },
+                         right: { style: D.BorderStyle.SINGLE, size: 4, color: LINEW }, bottom: { style: D.BorderStyle.SINGLE, size: 4, color: LINEW } },
+              children: [...k.children].map((x) => new D.Paragraph({ children: runs(x, x.classList.contains("v") ? { b: true, size: 36 } : { size: 17, color: MUTEDW }) })) }));
+            out.push(new D.Table({ width: { size: PAGE_W, type: D.WidthType.DXA }, columnWidths: cells.map(() => Math.round(PAGE_W / 4)),
+              rows: [new D.TableRow({ children: cells })] }), textPara(""));
+          }
+          else walk(c);                                     // sections and other containers
+        });
+      };
+      walk(paper);
+      return new D.Document({
+        creator: "UKPP", title: `GB Wholesale Power Price Outlook ${asOf}`, description: "UKPP report (editable copy)",
+        styles: { default: { document: { run: { font: FONT, size: 21, color: INKW } } },
+                  paragraphStyles: [
+                    { id: "Title", name: "Title", basedOn: "Normal", next: "Normal", run: { font: FONT, size: 52, bold: true, color: INKW } },
+                    { id: "Heading1", name: "Heading 1", basedOn: "Normal", next: "Normal", quickFormat: true,
+                      run: { font: FONT, size: 32, bold: true, color: INKW },
+                      paragraph: { spacing: { before: 120, after: 160 }, border: { bottom: { style: D.BorderStyle.SINGLE, size: 12, color: ACCENT, space: 4 } } } },
+                    { id: "Heading2", name: "Heading 2", basedOn: "Normal", next: "Normal", quickFormat: true,
+                      run: { font: FONT, size: 25, bold: true, color: INKW }, paragraph: { spacing: { before: 200, after: 80 } } }] },
+        sections: [{
+          properties: { page: { size: { width: 11906, height: 16838 }, margin: { top: 1134, bottom: 1134, left: 1134, right: 1134 } } },
+          footers: { default: new D.Footer({ children: [new D.Paragraph({ alignment: D.AlignmentType.RIGHT,
+            children: [new D.TextRun({ text: `UKPP · GB Wholesale Power Price Outlook · ${asOf} · page `, size: 16, color: MUTEDW }),
+                       new D.TextRun({ children: [D.PageNumber.CURRENT], size: 16, color: MUTEDW })] })] }) },
+          children: out }],
+      });
+    }
     // ------------------------------------------------------------------ export
     function downloadHtml() {
       const clone = paper.cloneNode(true);

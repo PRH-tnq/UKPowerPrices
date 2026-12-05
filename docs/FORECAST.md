@@ -155,7 +155,10 @@ its rolling backtest error at 12 and 24 months is no worse than the monthly regr
 accuracy table. It needs the half-hourly history once: `python -m ukpp backfill-hh` (15–30 minutes).
 Beyond the residual demand seen often enough in the data (500+ half-hours near a knot) the curve is held flat, so
 deep surplus is priced like the deepest surplus seen, not extrapolated. Its bands are widened by the factor that
-would have held 80% of the backtest's outcomes (1.54 on the data of 4 Dec 2026).
+would have held 80% of the backtest's outcomes (1.54 on the data of 4 Dec 2026). The coverage reported is out
+of sample: each backtest outcome is judged against a factor learned only from outcomes known before its origin
+(5 Dec 2026: 94-100% at 3-24 months, from fewer than 25 origins per horizon). The monthly fallback model's bands
+are calibrated the same way.
 
 First result on real data (4 Dec 2026): half-hourly fit R² 0.78, monthly 0.95. Backtest error at 3/6/12/24 months
 £37/55/57/50 against the monthly model's £42/57/59/50 and no-change £38/61/66/75; so `auto` uses it. Its central
@@ -176,10 +179,13 @@ Articles come from five places:
    about 22,000 headlines from 2010, re-imported each run. Without duplicates, company stock news and the
    sources OilForecast already treats as noise, about 13,700 remain.
 2. **UK energy RSS feeds**: Guardian, Carbon Brief, Current±, Energy Live News, DESNZ, Ofgem, BBC, Sky,
-   Offshore Energy, LNG World News, Oxford Energy, Euractiv, reNEWS.
-3. **NYT backfill** (`ukpp news --backfill`): 12 GB power and European gas queries, quarter by quarter from
-   2016, about 500 requests. NYT allows 500 a day, so it takes one or two runs. `--backfill-from 2026`
-   fills only recent quarters.
+   Offshore Energy, LNG World News, Oxford Energy, Euractiv, reNEWS, City AM, FT EU Energy.
+3. **Energy web pages without a feed** (`sources.WEB_PAGES`): Columbia CGEP op-eds, news and blog; Oxford Energy
+   event reviews; Euronews energy; Energy Connects Europe; World Energy News Europe. Headlines are read from the
+   listing page each run; an article is dated from the listing, its URL, or its own page's published-time tag
+   (fetched once, for new articles only). `python -m ukpp probe` shows how many headlines each page gives.
+   (The NYT backfill was removed on 5 Dec 2026 because NYT is ending its API access; NYT articles already
+   collected stay in the archive.)
 4. **Guardian Open Platform** (free key): energy stories from May 2026, where the archive import ends.
 5. **GDELT** (free, no key): headlines from a fixed, politically mixed set of outlets (Telegraph, Times,
    Daily Mail, City AM, Independent; FT, Reuters, Bloomberg, BBC, Sky), week by week from May 2026, every
@@ -187,7 +193,7 @@ Articles come from five places:
    articles), the only other source able to reach back into those months. GDELT is slow and often busy, so
    each run spends at most 3 minutes on it; `python -m ukpp news --gdelt-minutes 90` finishes the backfill in one go.
 
-Claude labels each article for its effect on the **GB power price**: category (gas supply, storage, conflict,
+The UKPP model (AI-assisted) labels each article for its effect on the **GB power price**: category (gas supply, storage, conflict,
 sanctions, weather, renewables build-out, nuclear, plant outages, European power, policy, carbon, demand, oil,
 other), direction, magnitude, confidence, relevance (0–3) and horizon. The OilForecast labels were for oil
 prices, so everything is labelled afresh.
@@ -203,7 +209,7 @@ short-term model like any other series.
 **Cost.** About $0.60 per 1,000 articles with Claude Haiku 4.5, 25 articles per request. The full archive is
 about $8; new articles add a few cents a day. Each run prints the actual spend.
 
-**Keys.** Taken from `config.toml` `[api_keys]` `anthropic` / `nyt`. If those are empty, they are read from
+**Keys.** Taken from `config.toml` `[api_keys]` `anthropic` / `guardian`. If those are empty, they are read from
 OilForecast's `.env`, without being copied or logged.
 
 ## Commands
@@ -211,7 +217,6 @@ OilForecast's `.env`, without being copied or logged.
 ```powershell
 python -m ukpp news --dry-run          # collect articles and show what labelling would cost; no API calls
 python -m ukpp news --label-all        # first run: label everything (about $8)
-python -m ukpp news --backfill         # add the NYT GB-power backfill (resumable)
 python -m ukpp news                    # daily: collect, label the last 45 days' new articles, rebuild features
 python -m ukpp backfill-hh            # once: half-hourly history for the hourly long-term model
 python -m ukpp forecast --to 2030-12-31

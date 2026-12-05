@@ -12,13 +12,15 @@ Additions:
     passed, spread over the next 12 months, 30 for offshore wind), with probability = the historical share of
     started projects that were finished;
   * consented (permitted): online after the median approval-to-operation time, with probability = the
-    historical share of consented capacity (approved 2010-2018) that was built, given how long the consent
+    historical share of consented capacity (consented since 2014, Kaplan-Meier) that was built, given how long the consent
     has already gone unbuilt (stale consents are rarely built); if the date has passed, spread over the next
     36 months (60 for offshore wind);
   * applications awaiting a decision (pre_permit): probability = historical approval rate x build rate.
 Removals: operating projects with an estimated decommissioning date (e.g. the AGR nuclear stations).
-Pace: whatever the pipeline implies, no year adds more than 1.5x the largest year of additions on record
-(1x in the slow-build scenario, 2x in the fast one); the rest queues for later years.
+Pace: whatever the consented and planned pipeline implies, no year adds more than the largest year of additions
+in the last ten (0.75x in the slow-build scenario, 1.5x in the fast one); the rest queues for later years.
+Projects under construction always proceed. The slow / fast scenarios also scale every project's expected
+capacity by 0.5 / 1.25.
 
 Every probability and lag is computed from the user's own REPD history, separately for projects under 5 MW,
 5-30 MW and 30 MW+, as capacity-weighted medians (so the many small rooftop and FiT-era schemes, which were

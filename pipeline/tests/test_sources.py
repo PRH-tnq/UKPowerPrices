@@ -186,6 +186,36 @@ def agsi_gb_routes(req):
                                       "netWithdrawal": "1"} for d in days]}
 
 
+def check_agsi_gaps():
+    """0% full with 0 TWh is a reporting gap: not stored, and removed from the lake if already there."""
+    js = {"data": [{"gasDayStart": "2020-12-30", "full": "0", "gasInStorage": "0", "netWithdrawal": "0"},
+                   {"gasDayStart": "2020-12-31", "full": "41.2", "gasInStorage": "4.1", "netWithdrawal": "1"}]}
+    df = agsi.parse(js, "GB")
+    assert set(df["obs_date"].dt.strftime("%Y-%m-%d")) == {"2020-12-31"}, df
+    lake = lake_tmp()
+    agsi.define_all()
+    rows = pd.DataFrame({"series_code": [agsi.code("GB", "full"), agsi.code("GB", "gasInStorage")] * 2,
+                         "obs_date": pd.to_datetime(["2020-12-30", "2020-12-30", "2020-12-31", "2020-12-31"]),
+                         "value": [0.0, 0.0, 41.2, 4.1]})
+    lake.write_daily(rows)
+    assert agsi.clean_gaps(lake) == 1
+    assert len(lake.read_daily(codes=[agsi.code("GB", "full")])) == 1
+    print("[ok] GIE AGSI+: days reported as 0% and 0 TWh are treated as gaps")
+
+
+def check_fuelhh_outages():
+    """FUELHH periods where every fuel reads 0 are outages: dropped, and the day is scaled from the rest."""
+    from ukpp.fetchers import elexon as E
+    rows = [{"settlementDate": "2026-06-01", "settlementPeriod": sp, "fuelType": f, "generation": 0 if sp in (5, 6) else v}
+            for sp in range(1, 49) for f, v in (("WIND", 1000), ("NUCLEAR", 4000))]
+    d = E.fuelhh_to_daily(rows).set_index("series_code")["value"]
+    assert abs(d["UK.GEN.WIND"] - 24.0) < 1e-9 and abs(d["UK.GEN.NUCLEAR"] - 96.0) < 1e-9, d
+    hh = E.fuelhh_to_hh(rows)
+    assert len(hh["UK.GEN.NUCLEAR.HH"]) == 46 and (hh["UK.GEN.NUCLEAR.HH"]["value"] > 0).all()
+    assert [E.periods_in_day(x) for x in ("2026-03-29", "2026-10-25", "2026-06-01")] == [46, 50, 48]
+    print("[ok] Elexon FUELHH: all-zero periods dropped as outages; days scaled from the periods published")
+
+
 def check_agsi_gb_join():
     """GB before Brexit (country=gb) and after (country=GB*) are joined into one series without a gap."""
     lake = lake_tmp()
@@ -252,11 +282,69 @@ def check_gdelt():
     print(f"[ok] GDELT: {n} headlines, 250-cap windows split, plain-text errors retried, finished weeks skipped")
 
 
+# ---------------------------------------------------------------- news web pages
+CGEP_HTML = """<nav><a href="/about-us/">About the Center on Global Energy Policy team</a></nav>
+<div class="card"><span class="date">November 30, 2026</span><h3><a href="https://www.ft.com/content/043a8073">Letter: End
+ the energy price cap, as it no longer protects the vulnerable</a></h3></div>
+<div class="card"><span class="date">November 23, 2026</span><h3><a href="https://foreignpolicy.com/2026/11/23/x-y">Democrats
+ Want to Make Life More Affordable. They Could Begin With Permitting Reform.</a></h3></div>
+<footer><a href="https://twitter.com/cgep">Follow us on Twitter for updates and more</a> (c) 2026</footer>"""
+WEN_HTML = """<a href="/news/dutch-grant-backs-solarduck-offshore-solar-power-776189"><img src="x.jpg"></a>
+<a href="/news/dutch-grant-backs-solarduck-offshore-solar-power-776189">Dutch Grant Backs SolarDuck's Offshore Solar Power Hub</a>
+<a href="/news/russia-threatens-divert-lng-cargo-from-europe-772891">Russia Threatens to Divert LNG Cargo From Europe</a>
+<a href="/news/energy/europe">Europe energy news section and more</a>"""
+
+
+def web_routes(req):
+    _, url, params, _ = req
+    if "columbia" in url and "op-eds" in url:
+        return CGEP_HTML.encode()
+    if url == "https://www.worldenergynews.com/news/energy/europe":
+        return WEN_HTML.encode()
+    if url.endswith("-776189"):
+        return b'<html><head><meta property="article:published_time" content="2026-12-01T08:00:00Z"></head></html>'
+    if url.endswith("-772891"):
+        return b'<script type="application/ld+json">{"datePublished": "2026-11-20T10:00:00+00:00"}</script>'
+    raise RuntimeError("404 Not Found")
+
+
+def check_web_pages():
+    def tz(x):
+        return pd.Timestamp(x)
+    df = news_sources.parse_listing(CGEP_HTML, news_sources.WEB_PAGES[0][0], news_sources.WEB_PAGES[0][2], "near")
+    got = dict(zip(df["url"], df["pub_date"]))
+    assert got == {"https://www.ft.com/content/043a8073": tz("2026-11-30"),
+                   "https://foreignpolicy.com/2026/11/23/x-y": tz("2026-11-23")}, got   # its own date, not the next one's
+    after = CGEP_HTML.replace('<span class="date">November 30, 2026</span>', "").replace(
+        "</a></h3></div>\n<div", '</a></h3><span>November 30, 2026</span></div>\n<div', 1)
+    after = after.replace('<span class="date">November 23, 2026</span>', "").replace(
+        "Reform.</a></h3></div>", "Reform.</a></h3><span>November 23, 2026</span></div>")
+    df2 = news_sources.parse_listing(after, news_sources.WEB_PAGES[0][0], news_sources.WEB_PAGES[0][2], "near")
+    assert dict(zip(df2["url"], df2["pub_date"])) == got, df2          # dates printed after the headline
+    store = NewsStore(lake_tmp().root)
+    http = FakeHttp(web_routes)
+    n, status, first = news_sources.fetch_web_pages(http, store, sleep=lambda s: None)
+    a = store.articles().set_index("url")
+    assert n == 4 and first == date(2026, 11, 20), (n, first, status)
+    assert a.loc["https://www.worldenergynews.com/news/dutch-grant-backs-solarduck-offshore-solar-power-776189",
+                 "pub_date"] == tz("2026-12-01")
+    assert a.loc["https://www.worldenergynews.com/news/russia-threatens-divert-lng-cargo-from-europe-772891",
+                 "pub_date"] == tz("2026-11-20")
+    assert set(a["origin"]) == {"web"} and status["Euronews energy"].startswith("error")    # one page down, rest fine
+    calls = len(http.calls)
+    n2, _, _ = news_sources.fetch_web_pages(http, store, sleep=lambda s: None)
+    assert n2 == 0 and len(http.calls) - calls == len(news_sources.WEB_PAGES), "known articles are not re-fetched"
+    print("[ok] news web pages: headlines and dates read, articles dated from their own page, known ones skipped")
+
+
 if __name__ == "__main__":
     check_nationalgas()
     check_neso()
     check_entsoe()
     check_agsi()
     check_agsi_gb_join()
+    check_agsi_gaps()
+    check_fuelhh_outages()
     check_gdelt()
+    check_web_pages()
     print("all source checks passed")

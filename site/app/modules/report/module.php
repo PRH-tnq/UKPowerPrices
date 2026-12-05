@@ -116,6 +116,9 @@ return [
                             'synthesis' => Db::all('SELECT * FROM outlook_synthesis ORDER BY year')];
             }
 
+            // world context: IEA World Energy Outlook (projections table, not series)
+            $iea = $tryAll('SELECT scenario, item, year, edition, name, unit, value FROM iea_weo');
+
             $sources = Db::all('SELECT src.code, src.name, src.publisher, src.licence, MAX(s.last_date) last_date, COUNT(*) n_series
                                 FROM source src JOIN series s ON s.source_id = src.id
                                 WHERE s.is_active = 1 AND s.last_date IS NOT NULL GROUP BY src.id ORDER BY src.name');
@@ -129,7 +132,7 @@ return [
                     'market' => ['monthly' => $monthly, 'daily' => $daily, 'series' => $series],
                     'drivers' => ['scan' => $scan, 'correlations' => $corr, 'granger' => $gr, 'granger_counts' => $grc],
                     'projects' => $projects, 'projects_area' => $projectsArea, 'solar_all' => $solarAll, 'official' => $official,
-                    'pestel' => $pestel, 'outlook' => $outlook,
+                    'pestel' => $pestel, 'outlook' => $outlook, 'iea' => $iea,
                     'sources' => $sources, 'counts' => $counts];
         },
     ],

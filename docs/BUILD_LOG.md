@@ -1,5 +1,48 @@
 # Build log
 
+## Audit of the models and data (5 Dec 2026)
+
+Statistical methods
+* Long-term bands: the calibration factor was learned from the backtest outcomes and then checked on the same
+  outcomes, so the reported coverage was 80% by construction. Coverage is now judged out of sample (each outcome
+  against a factor from earlier outcomes only, as the short-term bands already were): hourly model 94-100% at
+  3-24 months (few origins, mostly crisis years: bands err wide). The monthly fallback model's bands are now
+  calibrated the same way (raw coverage was 39-63%); `fundamentals.backtest` reports `coverage80_raw` and `coverage80`.
+* Short-term inputs that start late (<60% of the training window) stay excluded: admitting them on recent
+  coverage made errors 0-3% worse out of sample.
+* Reviewed and unchanged: correlation scan (causal transforms, Pyper-Peterman effective n, Pearson and rank both,
+  Benjamini-Yekutieli), Granger (BIC lag on 70%, HC3 + wild bootstrap, Clark-West OOS, Bonferroni), short-term
+  walk-forward and bands, gas log-AR(1), Kaplan-Meier build curves, PESTEL aggregation.
+
+Data
+* Elexon FUELHH: periods where every fuel reads 0 are publication outages (56 half-hours): dropped; daily totals
+  scaled from the periods published (>= 40), clock-change days known (46 / 50 periods). The hourly fit drops
+  stored outage half-hours.
+* Project rollup: an end milestone dated before its start no longer makes CAP.CONS / CAP.PIPE negative (was as low
+  as -711 MW; analysis series only). Rebuilt at the next rollup.
+* AGSI+: days reported as 0% full and 0 TWh are gaps (11 GB days): filtered at parse, removed from the lake.
+  Fullness above 100% (424 GB days) is genuine and kept.
+* MID peak / off-peak now blank on days with < 40 half-hours, like baseload.
+* Checked clean: no duplicate (series, date) pairs or NaN / inf in 833,085 daily rows; baseload = mean of the
+  half-hours on every day; no daily input stale beyond its usual delay; SAP spikes (Mar 2018, 2022) genuine.
+
+## News: NYT removed, energy web pages and FT added; IEA World Energy Outlook as world context (5 Dec 2026)
+
+* NYT backfill removed (`--backfill` / `--backfill-from` gone): NYT is ending API access. NYT articles already in the
+  store are kept and still count.
+* New sources: FT EU Energy (RSS) and seven web pages without feeds (`sources.WEB_PAGES`): Columbia CGEP op-eds,
+  news and blog; Oxford Energy event reviews; Euronews energy; Energy Connects Europe; World Energy News Europe.
+  Headline links are matched by a URL pattern per page. Dates come from the URL (Euronews), the date printed next to
+  the headline (CGEP, Oxford: the side, before or after, is decided per page from its last item, so an item never
+  borrows its neighbour's date), or the article's own published-time tag (Energy Connects, World Energy News;
+  fetched once per new article, at most 40 a page a run). Older articles found on the first run are labelled too.
+  `probe` shows the headline count per page. Checked against the live pages' structure on 5 Dec 2026, except the
+  FT feed, which could not be checked from the build environment.
+* IEA WEO 2026 Annex A (World) imported from data/inbox/manual (`fetchers/iea_weo.py`): 23 items x 3 scenarios
+  (CPS, STEPS, NZE) with history, as a table (lake/iea/weo.parquet, DB `iea_weo`, migration 012), never as daily
+  series. Shown in the report as "World context"; not a model input: it is world-only and has no prices. Reminder
+  each November once an edition has been loaded.
+
 ## News: a second, politically mixed source; outlet balance (4 Dec 2026)
 
 * Found: June–November 2026 news came 94–100% from the Guardian (the archive import ends in May; RSS feeds

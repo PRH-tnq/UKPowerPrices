@@ -125,13 +125,13 @@ def hh_to_daily(hh: pd.DataFrame) -> pd.DataFrame:
         "UK.POWER.MID.NEGHH": g["price"].apply(lambda s: float((s < 0).sum())),
         "UK.POWER.MID.VOLUME": g["volume"].sum(),
     })
-    # require a near-complete day for the baseload figure (>= 40 of 46-50 periods)
+    # require a near-complete day for the baseload, peak and off-peak figures (>= 40 of 46-50 periods)
     complete = g["price"].count() >= 40
     daily.loc[~complete, "UK.POWER.MID.BASE"] = np.nan
     peak = d[d["is_peak"]].groupby("settlement_date")["price"].mean()
     off = d[~d["is_peak"]].groupby("settlement_date")["price"].mean()
-    daily["UK.POWER.MID.PEAK"] = peak
-    daily["UK.POWER.MID.OFFPEAK"] = off
+    daily["UK.POWER.MID.PEAK"] = peak.where(complete.reindex(peak.index, fill_value=False))
+    daily["UK.POWER.MID.OFFPEAK"] = off.where(complete.reindex(off.index, fill_value=False))
     long = daily.reset_index().melt(id_vars="settlement_date", var_name="series_code", value_name="value")
     return long.rename(columns={"settlement_date": "obs_date"}).dropna(subset=["value"])
 
@@ -205,8 +205,15 @@ def fuelhh_to_daily(rows: list[dict]) -> pd.DataFrame:
         df = pd.DataFrame(flat)
     df["generation"] = pd.to_numeric(df["generation"], errors="coerce").fillna(0)
     df = df.drop_duplicates(["settlementDate", "settlementPeriod", "fuelType"], keep="last")
+    df = _drop_outages(df)
     df["mwh"] = df["generation"] * 0.5
     daily = df.groupby(["settlementDate", "fuelType"])["mwh"].sum().unstack(fill_value=0) / 1000.0  # GWh
+    # days with periods missing (outages dropped above, or not published) are scaled up to the full day from the
+    # periods there are, if at least 40 are; days with fewer are left out
+    per = df.groupby("settlementDate")["settlementPeriod"].nunique()
+    expected = pd.Series([periods_in_day(d) for d in per.index], index=per.index)
+    scale = (expected / per).where(per >= 40)
+    daily = daily.mul(scale.reindex(daily.index), axis=0).dropna(how="all")
     out = []
     ic_cols = [c for c in daily.columns if str(c).startswith("INT")]
     gen_cols = [c for c in daily.columns if c not in ic_cols]
@@ -234,6 +241,23 @@ def fuelhh_to_daily(rows: list[dict]) -> pd.DataFrame:
     return res.dropna(subset=["value"])
 
 
+def periods_in_day(d) -> int:
+    """Settlement periods in a GB day: 46 on the last Sunday of March, 50 on the last Sunday of October, else 48."""
+    d = pd.Timestamp(d)
+    last_sunday = lambda m: (pd.Timestamp(d.year, m, 31) - pd.Timedelta(days=(pd.Timestamp(d.year, m, 31).weekday() + 1) % 7))
+    if d.normalize() == last_sunday(3):
+        return 46
+    if d.normalize() == last_sunday(10):
+        return 50
+    return 48
+
+
+def _drop_outages(df: pd.DataFrame) -> pd.DataFrame:
+    """Drop settlement periods where every fuel reads 0 (a publication outage; GB generation is never zero)."""
+    tot = df["generation"].fillna(0).abs().groupby([df["settlementDate"], df["settlementPeriod"]]).transform("sum")
+    return df[tot > 0]
+
+
 HH_FUELS = {"WIND": "UK.GEN.WIND.HH", "NUCLEAR": "UK.GEN.NUCLEAR.HH"}
 HH_FROM = date(2018, 1, 1)
 
@@ -255,6 +279,7 @@ def fuelhh_to_hh(rows: list[dict]) -> dict[str, pd.DataFrame]:
         return {}
     df["generation"] = pd.to_numeric(df["generation"], errors="coerce")
     df = df.drop_duplicates(["settlementDate", "settlementPeriod", "fuelType"], keep="last")
+    df = _drop_outages(df)
     out = {}
     for fuel, code in HH_FUELS.items():
         f = df[df["fuelType"].astype(str).str.upper() == fuel]

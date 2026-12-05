@@ -177,6 +177,8 @@ def run(cfg, lake, end: date | None = None, demand_growth: float | None = None) 
             if alt is not None:
                 g_fwd, g_mult = alt, 1.0
         sims, gas = F.simulate(model, months, lc, gas_anchor=g_mult, forward=g_fwd, carbon_path=carbon)
+        if long_model == "monthly" and len(bt):        # calibrated bands, as for the hourly model
+            sims = H.widen(sims, bt.attrs.get("band_scale", 1.0))
         surplus = pd.Series(np.nan, index=months)
         served = lc.clip(upper=1.0)                      # monthly model: output / demand (ceiling applied)
         if long_model == "hourly":

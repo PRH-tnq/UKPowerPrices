@@ -175,6 +175,47 @@ def cmo():
     print("[ok] World Bank CMO: PDF and Excel tables read, edition dated, read once, reminders due each April / October")
 
 
+def iea():
+    """IEA WEO Annex A: curated world items by scenario, history carried into each scenario, read once, reminder."""
+    from datetime import date
+
+    from ukpp import reminders
+    from ukpp.fetchers import iea_weo as W
+    rows = []
+    for sc, ys, k in (("Historical", (2010, 2024, 2025), 1.0), ("Stated Policies Scenario", (2035, 2050), 1.1),
+                      ("Current Policies Scenario", (2035, 2050), 1.2), ("Net Zero Emissions by 2050 Scenario", (2035, 2050), 0.5)):
+        for y in ys:
+            rows += [("World Energy Outlook 2026", sc, "Energy", "Natural gas", "Total energy supply", "EJ", "World", y, 150 * k),
+                     ("World Energy Outlook 2026", sc, "CO2 combustion", "Natural gas", "Total energy supply", "Mt CO2", "World", y, 7900 * k),
+                     ("World Energy Outlook 2026", sc, "Energy", "Total", "Electricity generation", "TWh", "World", y, 32000 * k)]
+    df = pd.DataFrame(rows, columns=["PUBLICATION", "SCENARIO", "CATEGORY", "PRODUCT", "FLOW", "UNIT", "REGION", "YEAR", "VALUE"])
+    with tempfile.TemporaryDirectory() as td:
+        inbox = Path(td) / "inbox" / "manual"
+        inbox.mkdir(parents=True)
+        df.to_csv(inbox / "WEO2026_AnnexA_Free_Dataset_World.csv", index=False)
+        lake = Lake(Path(td) / "lake")
+
+        class Cfg:
+            inbox_dir = Path(td) / "inbox"
+
+            def get(self, *a, default=None):
+                return default
+        assert W.reminder(lake, date(2026, 12, 5)) is None             # nothing loaded yet: no nagging
+        n = W.import_inbox(lake, Cfg())
+        t = W.read(lake)
+        assert n == len(t) == 2 * 3 * 5 and set(t["scenario"]) == {"CPS", "STEPS", "NZE"}, t
+        g = t[t["item"] == "TES.GAS"].pivot_table(index="year", columns="scenario", values="value")
+        assert g.loc[2025, "NZE"] == 150 and g.loc[2035, "STEPS"] == 165 and g.loc[2050, "CPS"] == 180, g
+        assert set(t["unit"]) == {"EJ", "TWh"}, "the CO2 row of the same product must not be mixed in"
+        assert W.import_inbox(lake, Cfg()) == 0 and lake.state()["iea_weo_pending"]
+        assert W.reminder(lake, date(2026, 12, 5)) is None
+        r = W.reminder(lake, date(2027, 11, 20))
+        assert r and r["key"] == "iea_weo" and r["due"] == "2027-11-15"
+        assert any(x["key"] == "iea_weo" for x in reminders.collect(Cfg(), lake, date(2027, 11, 20)))
+    print("[ok] IEA WEO: world items by scenario with history, read once, reminder each November once loaded")
+
+
 if __name__ == "__main__":
     main()
     cmo()
+    iea()
