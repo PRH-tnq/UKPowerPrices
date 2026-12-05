@@ -16,6 +16,7 @@ Rules (the shift is applied per observation before the daily panel is filled for
 | Project-derived capacity / reserves | commissioning date | + 183 days: year-only dates are placed at 1 July, so a unit dated "2015" may have come online in December |
 | Daily gas data (SAP +1 day; National Gas flows +2; GIE storage +1) and NESO demand/interconnectors (+21: published three weeks in arrears) | the day | after their publication delay |
 | Daily market and weather data | the day | that day: lag 1 means "known by the end of yesterday" |
+| Daily series calculated by UKPP (gas in GBP/MWh, spark spread, Brent in GBP) | the day | after the longest delay of their inputs |
 
 Daily EIA spot prices reach the EIA API up to a week late, but the prices themselves were published by price reporters
 on the day, so they keep their own date. If a live forecast is fed from the EIA API, use
@@ -30,6 +31,7 @@ DEFAULT_MONTHLY_DELAY = 5
 QUARTERLY_DELAY = 30
 ANNUAL_DELAY = 180
 PROJECT_DERIVED_DELAY = 183                  # covers year-only dates placed mid-year
+UNKNOWN_INPUT_DELAY = 1                      # a derived series whose input is not registered here
 # daily series published after the day they describe, by source code
 DAILY_DELAY_DAYS = {
     "NGT_SAP": 1,     # SAP for a gas day (06:00-06:00) is final the next morning
@@ -52,7 +54,29 @@ def availability_rule(sd) -> tuple[str, int]:
         return "year", ANNUAL_DELAY
     if sd.source == "DERIVED" and sd.category in ("capacity", "reserves"):
         return "day", PROJECT_DERIVED_DELAY
+    if sd.source == "DERIVED":
+        return "day", derived_delay(getattr(sd, "code", ""))
     return "day", DAILY_DELAY_DAYS.get(sd.source, 0)
+
+
+def derived_delay(code: str, _seen: frozenset = frozenset()) -> int:
+    """A daily series calculated by UKPP is known only once its slowest input is: gas in GBP/MWh is the SAP
+    converted, so it carries the SAP's one-day delay. Until 5 Dec 2026 derived series had no delay, which let the
+    Granger tests and the short-term model see each day's gas price a day before it was published."""
+    from .. import registry
+    from ..fetchers.derived import INPUTS
+    worst = 0
+    for c in INPUTS.get(code, []):
+        if c in _seen:
+            continue
+        sd = registry.get(c)
+        if sd is None:                      # input not registered in this process: assume the cautious one day
+            worst = max(worst, UNKNOWN_INPUT_DELAY)
+            continue
+        kind, d = (("day", derived_delay(c, _seen | {code})) if sd.source == "DERIVED" else availability_rule(sd))
+        if kind == "day":
+            worst = max(worst, d)
+    return worst
 
 
 def available_dates(dates: pd.Series, kind: str, delay: int) -> pd.Series:

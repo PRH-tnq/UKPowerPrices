@@ -8,6 +8,11 @@ from ..runlog import log
 THERM_TO_MWH = 0.0293071          # 1 therm = 29.3071 kWh
 CCGT_EFF = 0.50
 CO2_PER_MWH_E = 0.365             # tCO2 per MWh(e) for a 50% CCGT
+# The series each derived series is built from. Also used by analysis/timing.py: a derived series is known only
+# once its slowest input has been published (the gas SAP the day after the gas day), never earlier.
+INPUTS = {"OIL.BRENT.GBP": ["OIL.BRENT", "FX.GBPUSD"], "UK.GAS.SAP.GBPMWH": ["UK.GAS.SAP"],
+          "UK.POWER.SPARK.CLEAN": ["UK.POWER.MID.BASE", "UK.GAS.SAP", "UK.CARBON.UKA", "EU.CARBON.EUA",
+                                   "FX.USDEUR", "FX.GBPUSD"]}
 
 
 def _wide(lake, codes):
@@ -50,8 +55,7 @@ def build(lake) -> int:
     # Never extend a derived series past the last real observation of its inputs: the 5-day
     # forward fill is for weekend gaps, not for running on after a source stops.
     last = lake.read_daily(codes=codes).groupby("series_code")["obs_date"].max()
-    inputs = {"OIL.BRENT.GBP": ["OIL.BRENT", "FX.GBPUSD"], "UK.GAS.SAP.GBPMWH": ["UK.GAS.SAP"],
-              "UK.POWER.SPARK.CLEAN": ["UK.POWER.MID.BASE", "UK.GAS.SAP"]}
+    inputs = INPUTS
     trimmed = []
     for f in out:
         code = f["series_code"].iloc[0] if len(f) else None

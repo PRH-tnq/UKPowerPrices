@@ -45,7 +45,8 @@ SYSTEM = (
     "likely effect on the GB day-ahead baseload power price (GBP/MWh). Gas-fired plants usually set the GB price, so "
     "anything that raises GB/European gas prices raises GB power prices; more wind, solar, nuclear or imports lower "
     "them; cold, still weather raises them; mild, windy weather lowers them. Judge from the text given; do not "
-    "speculate beyond it. Many items are about oil or unrelated topics: mark them relevance 0 and category other "
+    "speculate beyond it. Judge each item as a reader on its publication date would have: never use knowledge of "
+    "what happened after that date (the labels are used to test forecasts made at the time). Many items are about oil or unrelated topics: mark them relevance 0 and category other "
     "unless there is a real channel to GB power.\n\nCategories:\n"
     + "\n".join(f"- {k}: {v}" for k, v in CATEGORIES.items())
     + "\n\nReply with ONLY a JSON array, one object per item, in the same order, each exactly:\n"

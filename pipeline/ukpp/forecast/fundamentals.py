@@ -317,7 +317,9 @@ def backtest(df: pd.DataFrame, horizons=(3, 6, 12, 24), min_train: int = 36) -> 
     # of these outcomes; the coverage reported judges each outcome against a factor from earlier outcomes only
     out.attrs["band_scale"] = float(np.clip(np.quantile(r["band_ratio"], 0.8), 1.0, 3.0))
     r = r.sort_values("origin").reset_index(drop=True)
-    seen = r["origin"] + pd.to_timedelta(r["h"] * 30.44, unit="D")
+    # an origin T includes month T itself, so the outcome for horizon h is the month starting h months after T and
+    # is complete only at the end of that month
+    seen = r["origin"] + pd.to_timedelta((r["h"] + 1) * 30.44, unit="D")
     sc = pd.Series([float(np.clip(np.quantile(r.loc[seen <= o, "band_ratio"], 0.8), 1.0, 3.0))
                     if int((seen <= o).sum()) >= 8 else np.nan for o in r["origin"]])
     out["coverage80"] = r.assign(inside=(r["band_ratio"] <= sc).where(sc.notna())).groupby("h")["inside"].mean()

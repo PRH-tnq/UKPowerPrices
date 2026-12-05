@@ -1,5 +1,33 @@
 # Build log
 
+## Timing review: calculated series dated by their slowest input (5 Dec 2026)
+
+Found while writing the Granger primer. Gas in GBP/MWh (`UK.GAS.SAP.GBPMWH`) is the SAP converted, but as a
+UKPP-calculated series it had no publication delay, while the SAP it comes from is dated the next day (final the
+next morning). The Granger tests and the short-term model could therefore see each day's gas price a day early.
+The two gas series carry the same information yet gave F 19.4 (p 3e-18, "predictive") against F 2.9 (p 0.014,
+"none"); moved one day later, the GBP/MWh series reproduces the p/therm result exactly.
+
+* `timing.derived_delay`: a daily series calculated by UKPP takes the longest delay of its inputs
+  (`derived.INPUTS`); an input not registered in the process counts as one day. Gas GBP/MWh and the clean spark
+  spread now +1 day; Brent in GBP stays 0 (EIA and ECB are same-day). `validate_stats.py` checks it.
+* Effect on the short-term model (walk-forward, real data, 5 Dec): skill at 1 day 11.4% -> 8.3%, 2 days 15.1% ->
+  12.1%, 3-30 days down 0-1.5 points, 45-90 days unchanged or slightly up; band coverage unchanged (77-79%). The
+  earlier figures were flattered by the look-ahead. Gas will no longer be "predictive" in the Granger tests;
+  the East-West and Moyle interconnectors remain.
+* `fundamentals.backtest`: the out-of-sample band check counted an outcome as known one month early (an origin
+  includes its own month); now origin + (h + 1) months.
+* `run.data_health` uses the same availability rule, so a derived series is not called stale a day early.
+* News labelling prompt: judge each item as a reader on its publication date would have, without knowledge of
+  later events. Applies to newly labelled items; existing labels are unchanged.
+* Reviewed and unchanged: every daily source's delay (Elexon, Open-Meteo, ECB, EIA, carbon 0; SAP and AGSI+ 1;
+  National Gas 2; NESO 21), monthly/quarterly/annual and project rules; all model inputs come through the
+  point-in-time panel except the long-term models' same-period structural fits, whose backtests use only data
+  before each origin. Known limits, documented not changed: before 2024 the short-term weather features are
+  actual weather plus noise of the archived forecasts' size; capacity in the long-term backtests uses today's
+  record of commissioning dates; news before the labeller's prompt change was labelled by a model that knows
+  later events (instructed to judge from the text only).
+
 ## Audit of the models and data (5 Dec 2026)
 
 Statistical methods

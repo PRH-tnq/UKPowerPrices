@@ -2,7 +2,8 @@
 
     python tests/validate_stats.py
 
-1. Point-in-time dating: monthly values move to month end + 5 days; project series move 183 days.
+1. Point-in-time dating: monthly values move to month end + 5 days; project series move 183 days; series
+   calculated by UKPP (gas in GBP/MWh) take their slowest input's delay.
 2. Transforms are causal: changing future data never changes a past transformed value.
 3. Granger verdicts on planted cases (daily, ~10 years with a volatile spell like 2021-22):
      leader      price depends on x two days earlier           -> predictive
@@ -46,7 +47,16 @@ def check_timing():
     assert out[("M1", 2.0)] == pd.Timestamp("2020-03-05"), out[("M1", 2.0)]     # leap-year February
     assert out[("CAP", 3.0)] == pd.Timestamp("2020-09-09")
     assert out[("D1", 4.0)] == pd.Timestamp("2020-03-10")
-    print("[ok] point-in-time dating")
+    # a series calculated by UKPP takes its slowest input's delay: gas in GBP/MWh is known when the SAP is (next day)
+    from ukpp import registry
+    registry.define_series("UK.GAS.SAP", "GB gas price (System Average Price, SAP)", "gas_price", "p/therm", "NGT_SAP",
+                           region_code="GBR", fill_method="ffill_limited")     # as the SAP import registers it
+    codes = ["UK.GAS.SAP", "UK.GAS.SAP.GBPMWH", "UK.POWER.SPARK.CLEAN", "OIL.BRENT.GBP"]
+    long2 = pd.DataFrame({"series_code": codes, "obs_date": pd.Timestamp("2020-03-10"), "value": range(4)})
+    out2 = timing.point_in_time(long2, registry.get).set_index("series_code")["obs_date"]
+    assert out2["UK.GAS.SAP.GBPMWH"] == out2["UK.GAS.SAP"] == pd.Timestamp("2020-03-11"), out2
+    assert out2["UK.POWER.SPARK.CLEAN"] == pd.Timestamp("2020-03-11") and out2["OIL.BRENT.GBP"] == pd.Timestamp("2020-03-10")
+    print("[ok] point-in-time dating (derived series carry their inputs' delay)")
 
 
 def check_causal():

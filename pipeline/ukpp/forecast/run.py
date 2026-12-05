@@ -63,11 +63,12 @@ def data_health(lake, t0: pd.Timestamp, max_age_days: int = 7) -> dict:
     d = lake.read_daily(codes=codes)
     last = pd.to_datetime(d["obs_date"]).groupby(d["series_code"]).max() if len(d) else pd.Series(dtype="datetime64[ns]")
     missing = [c for c in codes if c not in last.index]
-    from ..analysis.timing import DAILY_DELAY_DAYS
+    from ..analysis.timing import availability_rule
     from .. import registry
     def allowed(c):                     # a source published in arrears is not stale until past its usual delay
         sd = registry.get(c)
-        return max_age_days + (DAILY_DELAY_DAYS.get(sd.source, 0) if sd else 0)
+        kind, delay = availability_rule(sd) if sd else ("day", 0)
+        return max_age_days + (delay if kind == "day" else 0)
     stale = {c: int((t0 - last[c]).days) for c in last.index if (t0 - last[c]).days > allowed(c)}
     return {"missing": missing, "stale_days": dict(sorted(stale.items(), key=lambda x: -x[1])), "max_age_days": max_age_days}
 
