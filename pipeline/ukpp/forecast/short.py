@@ -41,6 +41,12 @@ CAL_LIMITS = (0.85, 2.0)
 # both 2018-21 and 2022-26. GB storage was tested the same way and left out: AGSI+ GB fullness (2018-20) gave
 # mixed, insignificant changes once EU fullness was in, and National Gas storage flows (2022-26) none.
 LEVEL_DRIVERS = {"EU.GAS.STORAGE.FULL.EU": "eu_storage_full"}
+# Winter cold and gas demand (tested 5 Dec 2026, same walk-forward comparison). Cold days raise GB gas demand strongly
+# (winter correlation of heating degree days with NTS demand 0.77, about 79 GWh/d per degree-day) and go with higher
+# gas and power prices on the day, but the model already carries this through heating degree days against their
+# 30-day average, the forecast temperature for the target day (up to 7 days) and the gas price itself. Adding the
+# level of cold changed winter MAE by -0.2 to -0.7% on 2018-26 but +1 to +4% at 1-3 days on 2022-26; NTS gas demand
+# (from Dec 2021) and cold x low EU storage or x gas price gave no gain or made errors worse. None added.
 
 
 def features(panel: pd.DataFrame) -> pd.DataFrame:

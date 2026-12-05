@@ -9,10 +9,16 @@ config.toml [api_keys] entsoe = "...". Without a token this job is skipped.
 
 Daily value = mean of the day's hourly or 15-minute prices in the zone's local delivery day (EUR/MWh).
 Day-ahead prices for day D are published around 13:00 CET on D-1, so they are known before the day starts.
+
+Without a token the same day-ahead prices come from Energy-Charts (Fraunhofer ISE; data from ENTSO-E / SMARD,
+CC BY 4.0), which needs no registration but allows only two requests a minute. That source loads one zone-year per
+request within a time budget per run (default 10 minutes) and carries on from where it stopped next run, so the
+first full load (7 zones from 2015) takes about four Update all runs; after that each run needs 7 requests.
 """
 from __future__ import annotations
 
 import xml.etree.ElementTree as ET
+import time
 from datetime import date, datetime, timedelta, timezone
 
 import pandas as pd
@@ -35,10 +41,91 @@ ZONES = {
 }
 START = date(2015, 1, 5)          # the platform's price history starts in January 2015
 
+# Energy-Charts bidding-zone names; the German zone was Germany-Austria-Luxembourg until 30 Sep 2018
+EC_URL = "https://api.energy-charts.info/price"
+EC_ZONES = {
+    "EU.POWER.DA.FR": [("FR", None, None)],
+    "EU.POWER.DA.NL": [("NL", None, None)],
+    "EU.POWER.DA.NO2": [("NO2", None, None)],          # the three the short-term model uses come first
+    "EU.POWER.DA.BE": [("BE", None, None)],
+    "EU.POWER.DA.DE": [("DE-AT-LU", None, date(2018, 9, 30)), ("DE-LU", date(2018, 10, 1), None)],
+    "EU.POWER.DA.DK1": [("DK1", None, None)],
+    "EU.POWER.DA.IE": [("IE(SEM)", date(2018, 10, 1), None)],
+}
+EC_PAUSE = 31.0                    # two requests a minute
+EC_MINUTES = 10.0
 
-def define_all():
+
+def define_all(source: str = "ENTSOE"):
     for code, (name, _, _) in ZONES.items():
-        registry.define_series(code, name, "power_price_eu", "EUR/MWh", "ENTSOE", fill_method="ffill_limited")
+        registry.define_series(code, name, "power_price_eu", "EUR/MWh", source, fill_method="ffill_limited")
+
+
+def parse_ec(js) -> pd.Series:
+    """Energy-Charts /price JSON -> Series of prices indexed by UTC start time (null prices dropped)."""
+    if not js or not js.get("unix_seconds"):
+        return pd.Series(dtype=float)
+    s = pd.Series(js.get("price") or [], index=pd.to_datetime(js["unix_seconds"], unit="s", utc=True), dtype=float)
+    return s.dropna().sort_index()
+
+
+def _ec_get(http, bzn: str, d0: date, d1: date, sleep=time.sleep):
+    get = getattr(http, "get_once", None) or http.get
+    params = {"bzn": bzn, "start": d0.isoformat(), "end": d1.isoformat()}
+    for i in range(2):
+        try:
+            return get(EC_URL, params=params, timeout=90)
+        except Exception as e:
+            msg = str(e)
+            if "404" in msg:                      # no prices for that zone and period
+                return {}
+            if ("429" in msg or "Too Many" in msg) and i == 0:
+                log.info("Energy-Charts: rate limit, waiting 61 s")
+                sleep(61)
+                continue
+            raise
+
+
+def fetch_energy_charts(http, lake, start: date, end: date, minutes: float = EC_MINUTES, sleep=time.sleep,
+                        clock=time.monotonic) -> int:
+    """Day-ahead prices from Energy-Charts, one zone-year per request, within `minutes`; resumes next run."""
+    define_all("ENERGY_CHARTS")
+    t0, total, requests_made, stopped = clock(), 0, 0, False
+    for code, bzns in EC_ZONES.items():
+        tz = ZONES[code][2]
+        last = lake.last_date(code)
+        since = max(start, START, last - timedelta(days=3)) if last else max(start, START)
+        parts = []
+        for bzn, valid_from, valid_to in bzns:
+            a, b = max(since, valid_from or since), min(end, valid_to or end)
+            d0 = a
+            while d0 <= b:
+                if requests_made and clock() - t0 > minutes * 60:
+                    stopped = True
+                    break
+                d1 = min(b, date(d0.year, 12, 31))
+                if requests_made:
+                    sleep(EC_PAUSE)
+                requests_made += 1
+                try:
+                    parts.append(daily_mean(parse_ec(_ec_get(http, bzn, d0, d1, sleep)), tz).loc[str(d0):str(d1)])
+                except Exception as e:
+                    log.warning("Energy-Charts %s %s..%s: %s", code, d0, d1, str(e)[:160])
+                    break                         # keep the zone contiguous: retry from here next run
+                d0 = d1 + timedelta(days=1)
+            if stopped:
+                break
+        s = pd.concat(parts) if parts else pd.Series(dtype=float)
+        s = s[~s.index.duplicated(keep="last")]
+        if len(s):
+            n = lake.write_daily(pd.DataFrame({"series_code": code, "obs_date": s.index, "value": s.round(2).values}))
+            log.info("Energy-Charts %-18s %6d days (%s -> %s)", code, n, s.index.min().date(), s.index.max().date())
+            total += n
+        if stopped:
+            log.info("Energy-Charts: %d-minute budget used after %d requests; the rest loads on the next run",
+                     int(minutes), requests_made)
+            break
+    return total
 
 
 def _local(tag: str) -> str:
@@ -112,10 +199,10 @@ def _get(http, token, eic, d0: date, d1: date) -> bytes:
     return http.get(URL, params=p, as_json=False, timeout=180)
 
 
-def fetch(http, lake, token: str, start: date, end: date) -> int:
+def fetch(http, lake, token: str, start: date, end: date, minutes: float = EC_MINUTES) -> int:
     if not token:
-        log.info("ENTSO-E: no security token in config.toml [api_keys] entsoe — skipping European prices")
-        return 0
+        log.info("ENTSO-E: no security token in config.toml [api_keys] entsoe - using Energy-Charts instead")
+        return fetch_energy_charts(http, lake, start, end, minutes)
     define_all()
     total = 0
     for code, (_, eics, tz) in ZONES.items():
@@ -144,7 +231,11 @@ def fetch(http, lake, token: str, start: date, end: date) -> int:
 
 def probe(http, token: str):
     if not token:
-        return "skip", "no token in config.toml [api_keys] entsoe (free: register at transparency.entsoe.eu)"
+        d1 = date.today()
+        s = daily_mean(parse_ec(_ec_get(http, "FR", d1 - timedelta(days=7), d1)), "Europe/Paris")
+        if s.empty:
+            return "empty", "Energy-Charts (no ENTSO-E token): no French day-ahead prices for the last week"
+        return "ok", f"Energy-Charts (no ENTSO-E token): France day-ahead {s.index.max().date()} = {s.iloc[-1]:.2f} EUR/MWh"
     d1 = date.today()
     s = daily_mean(parse_xml(_get(http, token, ZONES["EU.POWER.DA.FR"][1][0][0], d1 - timedelta(days=7), d1)),
                    "Europe/Paris")

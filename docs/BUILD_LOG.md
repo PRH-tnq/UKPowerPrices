@@ -1,5 +1,19 @@
 # Build log
 
+## European day-ahead prices restored; winter cold tested in the short-term model (5 Dec 2026)
+
+* The French, Dutch and Norwegian day-ahead prices (short-term model drivers) were never loaded: ENTSO-E needs a
+  token and none is set, so the job was skipped and the model filled the three inputs with their average. Without
+  a token the prices now come from Energy-Charts (Fraunhofer ISE, CC BY 4.0, no registration), one zone-year per
+  request at its limit of two a minute, within a 10-minute budget per run and resuming next run (France,
+  Netherlands and Norway first). A token in `[api_keys] entsoe` still takes precedence. New source id 36.
+  Once loaded, the three inputs enter the short-term model automatically; their value there has not yet been
+  tested on real data.
+* Winter cold and gas demand: see the note under `LEVEL_DRIVERS` in `forecast/short.py`. Strong physical link
+  (heating degree days vs NTS demand r = 0.77 in winter; cold anomalies vs power price anomalies r = 0.44-0.54),
+  but already captured by the existing weather and gas inputs; level of cold, NTS demand and cold x tight storage
+  or x gas price gave no reliable out-of-sample gain. Model unchanged.
+
 ## Timing review: calculated series dated by their slowest input (5 Dec 2026)
 
 Found while writing the Granger primer. Gas in GBP/MWh (`UK.GAS.SAP.GBPMWH`) is the SAP converted, but as a

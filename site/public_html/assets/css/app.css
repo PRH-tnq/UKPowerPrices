@@ -376,3 +376,8 @@ tr.detail td { background: var(--surface-2); }
 .reminders ul { margin: 0; padding-left: 18px; font-size: 13px; }
 .reminders li { margin: 3px 0; color: var(--muted); }
 .reminders li.act { color: inherit; }
+
+/* forecast page: run summary folded under a disclosure arrow */
+.run-details { margin-top: .5rem; }
+.run-details > summary { cursor: pointer; width: fit-content; }
+.run-details > p { margin: .4rem 0 0 1.1rem; }

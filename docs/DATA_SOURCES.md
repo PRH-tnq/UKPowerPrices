@@ -15,6 +15,7 @@ Automatic sources are fetched by `python -m ukpp fetch`. File sources are downlo
 | National Gas Transmission Data Portal (REST API, no key) | GB gas System Average Price (SAP) and System Marginal Buy/Sell prices; NTS demand; gas delivered to power stations; LNG imports; storage in/out; gas interconnector imports/exports. Publication ids are found by name in the catalogue (`probe` shows the matches) | About the last five years (early 2021 →); SAP before that comes from the ONS file (2018 →) | National Gas data portal terms, attribution |
 | NESO Data Portal, Historic Demand Data (no key) | National and transmission demand; embedded (distribution-connected) wind and solar output and capacity; pumped-storage pumping; Scotland–England transfer; **net** flow on every power interconnector (import +) | 2001 → | NESO Open Data Licence |
 | ENTSO-E Transparency Platform (free token, optional) | Day-ahead power prices: France, Netherlands, Belgium, Germany, Norway (NO2), Denmark (DK1), Ireland (SEM) | 2015 → (Ireland 2018 →) | ENTSO-E terms, attribution |
+| Energy-Charts (Fraunhofer ISE), used when there is no ENTSO-E token | The same day-ahead prices, no registration; 2 requests a minute, so the first load runs over several updates (10-minute budget each, `fetch --eu-minutes` to change) | 2015 → | CC BY 4.0, attribution: Energy-Charts.info / Bundesnetzagentur, SMARD.de |
 | GIE AGSI+ (free key, optional) | Gas storage fullness, stock and net withdrawal: EU, Germany, Netherlands, GB. GB is AGSI+'s "GB" (to 30 Dec 2020) joined to "GB*" (post-Brexit); it covers the reporting sites only (Stublach, Holford, Humbly Grove; Hornsea and Aldbrough to Feb 2021), not Rough | 2011 → | GIE terms, attribution |
 | News (see FORECAST.md) | OilForecast archive (2010 →), UK energy RSS feeds (incl. FT EU Energy, City AM), energy web pages (Columbia CGEP, Oxford Energy, Euronews, Energy Connects, World Energy News), Guardian, GDELT; labelled for GB power impact by the UKPP model. The NYT backfill was removed in Dec 2026 (NYT is ending API access); NYT articles already collected are kept | 2010 → | Headlines and links only; articles remain the publishers' copyright |
 | ONS (no key) | UK consumer prices index D7BT (CPI, 2015=100), monthly. Puts forecasts quoted in different years' money on one basis (see OUTLOOK.md) | 1988 → | OGL v3 |
@@ -28,7 +29,8 @@ Automatic sources are fetched by `python -m ukpp fetch`. File sources are downlo
 | FRED (fallback only) | Brent, WTI, Henry Hub when no EIA key is set. From some networks FRED never answers; the pipeline gives up after one 30-second attempt | — | Public domain |
 
 Run `python -m ukpp probe` to confirm each endpoint. For ENTSO-E and AGSI+, put the free key in `config.toml`
-`[api_keys]` (`entsoe`, `gie`); without one those jobs are skipped.
+`[api_keys]` (`entsoe`, `gie`); without an ENTSO-E token the European day-ahead prices come from Energy-Charts, and
+without a GIE key the storage job is skipped.
 
 **When values count as known** (used by the analysis, `analysis/timing.py`): SAP one day after its gas day,
 National Gas allocations two days after, NESO 21 days after (its historic demand file is published three weeks in

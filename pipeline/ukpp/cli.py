@@ -139,7 +139,8 @@ def cmd_fetch(args):
         ("nationalgas", registry.SOURCE_ID["NGT"], lambda: nationalgas.fetch(http, lake, cfg, start, end)),
         ("neso_demand", registry.SOURCE_ID["NESO"], lambda: neso.fetch(http, lake, start)),
         ("entsoe_prices", registry.SOURCE_ID["ENTSOE"],
-         lambda: entsoe.fetch(http, lake, cfg.get("api_keys", "entsoe", default=""), start, end)),
+         lambda: entsoe.fetch(http, lake, cfg.get("api_keys", "entsoe", default=""), start, end,
+                              float(getattr(args, "eu_minutes", None) or cfg.get("energy_charts", "minutes", default=entsoe.EC_MINUTES)))),
         ("ons_cpi", registry.SOURCE_ID["ONS"], lambda: ons.fetch(http, lake)),
         ("desnz_solar", registry.SOURCE_ID["DESNZ"], lambda: desnz.fetch(http, lake)),
         ("neso_fes", registry.SOURCE_ID["NESO_FES"], lambda: fes.fetch(http, lake)),
@@ -502,6 +503,8 @@ def main(argv=None):
     sp.add_parser("init").set_defaults(fn=cmd_init)
     sp.add_parser("probe").set_defaults(fn=cmd_probe)
     p = sp.add_parser("fetch"); p.add_argument("--only", help="comma list of job prefixes: eia,ecb,worldbank,elexon,elexon_mid,openmeteo")
+    p.add_argument("--eu-minutes", type=float, default=None,
+                   help="time budget for European day-ahead prices from Energy-Charts (no ENTSO-E token); default 10")
     p.add_argument("--since", help="YYYY-MM-DD"); p.set_defaults(fn=cmd_fetch)
     sp.add_parser("import-files").set_defaults(fn=cmd_import_files)
     p = sp.add_parser("load-projects"); p.add_argument("--only", help="repd,gem,eia860"); p.set_defaults(fn=cmd_load_projects)

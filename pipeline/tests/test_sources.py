@@ -19,6 +19,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ukpp.fetchers import agsi, entsoe, nationalgas, neso  # noqa: E402
+from ukpp import registry  # noqa: E402
 from ukpp.lake import Lake  # noqa: E402
 from ukpp.news import sources as news_sources  # noqa: E402
 from ukpp.news.store import NewsStore  # noqa: E402
@@ -146,6 +147,41 @@ def check_entsoe():
     ack = b'<?xml version="1.0"?><Acknowledgement_MarketDocument xmlns="x"><Reason><code>999</code><text>No matching data found for Data item</text></Reason></Acknowledgement_MarketDocument>'
     assert entsoe.parse_xml(ack).empty
     print("[ok] ENTSO-E: omitted repeated points, 15-minute periods and local delivery days handled; 'no data' is empty")
+
+
+def ec_routes(req):
+    _, url, params, _ = req
+    assert url == entsoe.EC_URL
+    if params["bzn"] == "IE(SEM)":
+        raise RuntimeError("404 Client Error: Not Found")
+    tz = {"FR": "Europe/Paris", "NL": "Europe/Amsterdam", "NO2": "Europe/Oslo"}.get(params["bzn"], "Europe/Paris")
+    a = pd.Timestamp(params["start"], tz=tz)
+    b = pd.Timestamp(params["end"], tz=tz) + pd.Timedelta(days=1)
+    idx = pd.date_range(a, b, freq="h", inclusive="left")
+    price = [10.0 if params["bzn"] == "FR" else 20.0] * len(idx)
+    if len(price) > 30:
+        price[5] = None                          # a missing hour is dropped, not counted as zero
+    return {"unix_seconds": [int(t.timestamp()) for t in idx], "price": price, "unit": "EUR / MWh"}
+
+
+def check_energy_charts():
+    lake = lake_tmp()
+    http = FakeHttp(ec_routes)
+    clock = iter(range(0, 10000, 200))           # each request appears to take 200 s
+    n = entsoe.fetch_energy_charts(http, lake, date(2024, 1, 1), date(2025, 6, 30), minutes=7.0,
+                                   sleep=lambda s: None, clock=lambda: next(clock))
+    fr = lake.read_daily(codes=["EU.POWER.DA.FR"])
+    assert len(fr) == 547 and fr["value"].eq(10.0).all(), (len(fr), fr["value"].unique())
+    nl = lake.read_daily(codes=["EU.POWER.DA.NL"])
+    assert len(nl) == 366 and nl["obs_date"].max() == pd.Timestamp("2024-12-31"), nl["obs_date"].max()   # budget hit
+    first = len(http.calls)
+    entsoe.fetch_energy_charts(http, lake, date(2024, 1, 1), date(2025, 6, 30), minutes=60.0, sleep=lambda s: None)
+    nl = lake.read_daily(codes=["EU.POWER.DA.NL"])
+    assert nl["obs_date"].max() == pd.Timestamp("2025-06-30") and len(nl) == 547, len(nl)        # resumed
+    assert http.calls[first][2]["bzn"] == "FR" and http.calls[first][2]["start"] >= "2025-06-27"   # only the last days again
+    assert lake.read_daily(codes=["EU.POWER.DA.IE"]).empty                  # 404 = no data, not an error
+    assert registry.get("EU.POWER.DA.FR").source == "ENERGY_CHARTS"
+    print(f"[ok] Energy-Charts: hourly prices to local days, time budget stops and resumes, 404 is empty ({n} rows first run)")
 
 
 # ---------------------------------------------------------------- AGSI+
@@ -341,6 +377,7 @@ if __name__ == "__main__":
     check_nationalgas()
     check_neso()
     check_entsoe()
+    check_energy_charts()
     check_agsi()
     check_agsi_gb_join()
     check_agsi_gaps()
