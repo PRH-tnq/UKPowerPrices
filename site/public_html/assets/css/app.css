@@ -343,6 +343,7 @@ tr.detail td { background: var(--surface-2); }
 .rtable-pestel th:nth-child(6), .rtable-pestel td:nth-child(6) { text-align: left; white-space: normal; }
 .rtable-pestel td:nth-child(5) { white-space: normal; }
 .rtable-audit th:nth-child(5), .rtable-audit td:nth-child(5) { text-align: left; white-space: normal; width: 40%; }
+.rtable-text .num { text-align: left; white-space: normal; }
 .rtab { margin: 14px 0; break-inside: avoid; }
 .rcap { font-size: 12px; margin-bottom: 4px; }
 .rnote { font-size: 11px; margin: 4px 0 0; }
