@@ -10,7 +10,9 @@ towards an even split while the record is short (shrinkage: with n quarters the 
 fewer than 8 quarters the market keeps full weight, as before.
 
 How it is used: when the gas path is anchored to market forwards (anchors.gas_forward kind "market"), the forward
-curve is replaced by w x forward + (1 - w) x the model's long-run gas level (in logs). Forecasters' gas paths are not
+curve is replaced by w x forward + (1 - w) x the model's long-run gas level (in logs) for the next 12 months; the
+weight then returns to the market in a straight line over months 12 to 24, and the market curve stands beyond that
+(`forecast.market_weight_full_months`, `forecast.market_weight_fade_months`). Forecasters' gas paths are not
 affected. `forecast.market_weight` = a number from 0 to 1 overrides the learned weight; "auto" (default) learns it.
 """
 from __future__ import annotations
@@ -86,8 +88,44 @@ def learn(cfg, lake, real: pd.DataFrame, as_of: pd.Timestamp) -> tuple[float, di
     return w, note
 
 
-def blend(fwd: dict | None, w: float, mu_g: float) -> dict | None:
-    """Forward gas curves pulled towards the long-run level: exp(w log f + (1 - w) mu)."""
+FULL_MONTHS = 12            # the learned weight applies in full for this many months ahead
+FADE_MONTHS = 12            # then hands back to the market curve over this many months
+
+
+def month_weights(index: pd.DatetimeIndex, w: float, start: pd.Timestamp,
+                  full: int = FULL_MONTHS, fade: int = FADE_MONTHS) -> np.ndarray:
+    """Market weight by month: w for the first `full` months after `start`, rising in a straight line to 1 over the
+    next `fade` months, then 1. The LCCC evidence is about 6 to 7 months ahead, so the learned weight is used only
+    near that range; further out the market curve stands (Phil's choice of 6 Dec 2026)."""
+    k = np.array([(t.year - start.year) * 12 + (t.month - start.month) for t in index], dtype=float)
+    ramp = np.clip((k - full) / max(fade, 1), 0, 1)
+    return w + (1 - w) * ramp
+
+
+def blend(fwd: dict | None, w: float, mu_g: float, start: pd.Timestamp | None = None,
+          full: int = FULL_MONTHS, fade: int = FADE_MONTHS, phi: float = 0.0) -> dict | None:
+    """Forward gas curves blended with the model's own gas path, month by month, in logs.
+
+    The gas simulation (fundamentals.simulate) starts from today's price and closes the gap to its central path at
+    the fitted speed phi. So the expected log gas price in month t is c[t] + phi^(t+1) (log today - c[0]). Mixing the
+    market's path (c = forward) and the model's (c = long-run level mu) with weight w_t gives the central path
+        c[t] = w_t f[t] + (1 - w_t) mu + phi^(t+1) (w_0 - w_t) (f[0] - mu)
+    where the last term stops the gap opened in the first months from carrying the model's view into months where
+    the market has full weight. With a constant weight it is zero."""
     if not fwd or w >= 1.0:
         return fwd
-    return {k: (np.exp(w * np.log(v.clip(lower=1)) + (1 - w) * mu_g) if v is not None else v) for k, v in fwd.items()}
+    out = {}
+    for k, v in fwd.items():
+        if v is None:
+            out[k] = v
+            continue
+        lf = np.log(v.clip(lower=1).values)
+        if start is None:
+            out[k] = pd.Series(np.exp(w * lf + (1 - w) * mu_g), index=v.index)
+            continue
+        wt = month_weights(v.index, w, start, full, fade)
+        t = np.array([(x.year - start.year) * 12 + (x.month - start.month) for x in v.index], dtype=float)
+        f0 = lf[np.isfinite(lf)][0] if np.isfinite(lf).any() else mu_g
+        corr = (phi ** (t + 1)) * (wt[0] - wt) * (f0 - mu_g)
+        out[k] = pd.Series(np.exp(wt * lf + (1 - wt) * mu_g + corr), index=v.index)
+    return out

@@ -146,7 +146,10 @@ def run(cfg, lake, end: date | None = None, demand_growth: float | None = None) 
     if fwd and fwd_note.get("kind") == "market":         # market vs model weight, learned from the LCCC record
         from . import market_blend as MB
         w_mkt, mb_note = MB.learn(cfg, lake, mdf, t0)
-        fwd = MB.blend(fwd, w_mkt, model["mu_g"])
+        fwd = MB.blend(fwd, w_mkt, model["mu_g"], t0,
+                       int(cfg.get("forecast", "market_weight_full_months", default=MB.FULL_MONTHS)),
+                       int(cfg.get("forecast", "market_weight_fade_months", default=MB.FADE_MONTHS)),
+                       model["phi_g"])
         fwd_note = dict(fwd_note, market_weight=mb_note)
 
     # the hourly model (forecast/hourly.py) when the half-hourly history is in the lake and it tests no worse

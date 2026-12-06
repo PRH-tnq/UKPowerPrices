@@ -143,8 +143,10 @@ ahead) and the model refitted on the months known then are compared with what th
 that gave the smallest average error is pulled towards 0.5 while the record is short (n / (n + 12)). On 6 Dec 2026:
 23 quarters, market error GBP 62/MWh, model error GBP 42, best fit all model, weight on the market 0.17. Most of the
 gap is 2022-23; from late 2023 the model was still slightly ahead (about 18 vs 21). Set `forecast.market_weight`
-to a number (1 = the market curve as before) to override. The evidence is at 6 to 7 months ahead, where the blend
-changes little; its main effect is on 2028-31, where the market expects lower gas than the model's long-run level.
+to a number (1 = the market curve as before) to override. The evidence is at 6 to 7 months ahead, so the learned
+weight applies in full only for the next 12 months, then returns to the market in a straight line over months 12 to
+24; beyond that the market curve stands (Phil's choice, 6 Dec 2026; `market_weight_full_months`,
+`market_weight_fade_months`).
 
 **Carbon.** When UK ETS (and, before May 2021, EU ETS) prices are in the lake (`inbox/manual/uka*.csv`, the UK
 ETS auction report with its title lines, and `eua*.csv`), the fuel cost in both long-term models is gas + 0.184

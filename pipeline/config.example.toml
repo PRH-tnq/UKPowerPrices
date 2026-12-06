@@ -50,6 +50,9 @@ gas_level_years = 10         # the long-run gas level = real average of this man
 # short_model = "boost7"             # short-term: gradient boosting to 7 days, then its average with ridge
 #                                    ("blend" = the average throughout; "ridge" = ridge alone)
 # official_forecasts = true          # Elexon wind, demand and availability forecasts up to 5 days ahead
+# market_weight = "auto"            # gas: weight on market forwards learned from LCCC (number 0-1 to fix it)
+# market_weight_full_months = 12     # ... applied in full this far ahead, then back to the market curve over
+# market_weight_fade_months = 12     #     the next 12 months
 # carbon_link = true                 # UK allowance moves to the EU price by the UK-EU ETS link date (false = off)
 # carbon_link_date = "2028-01-01"
 

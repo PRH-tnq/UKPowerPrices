@@ -16,8 +16,11 @@
 * UK-EU ETS link from 1 Jan 2028 (`anchors.carbon_link`): the UK allowance moves to the EU price in GBP by then.
   Carbon Price Support assumed to stay. Policy judgement, documented in FORECAST.md; `forecast.carbon_link`.
 * Market weight learned from the LCCC record (`forecast/market_blend.py`): weight on market forwards 0.17 from 23
-  quarters. Central path (real 2026 GBP/MWh) 2027 125 -> 123, 2028 83 -> 93, 2029 68 -> 81, 2030 68 -> 78.
-  `forecast.market_weight = 1` restores the market curve.
+  quarters. Applied in full for 12 months, back to the market over months 12-24, market curve beyond (decision,
+  Phil: the evidence is 6-7 months ahead, so not extended to 2028-31). The blend corrects for the gap from today's
+  price closing slowly, which would otherwise carry the model's view into months where the market has full weight.
+  Central path (real 2026 GBP/MWh): 2027 125 -> 123, 2028 83 -> 86, 2029-31 unchanged (68, 68, 67).
+  `forecast.market_weight = 1` turns it off.
 * Short-term model: non-linear test (walk-forward 2018-2026). Gradient boosting alone beat ridge to a week ahead
   but lost beyond two weeks; the average of ridge and gradient boosting beat ridge at every horizon (MAE 2-4% lower
   over the whole test, 5-7% over the last three years). Decision (Phil): gradient boosting alone up to 7 days, the

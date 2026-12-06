@@ -167,6 +167,23 @@ def market_weight():
     b = MB.blend(f, 0.5, np.log(20.0))
     assert np.allclose(b["central"], 40.0) and b["low"] is None
     assert MB.blend(f, 1.0, np.log(20.0)) is f
+    idx = pd.date_range("2027-01-01", periods=36, freq="MS")
+    wt = MB.month_weights(idx, 0.2, pd.Timestamp("2027-01-01"))
+    assert wt[0] == 0.2 and wt[12] == 0.2 and abs(wt[18] - 0.6) < 1e-9 and wt[24] == 1.0 and wt[-1] == 1.0
+    g = MB.blend({"central": pd.Series(80.0, index=idx)}, 0.0, np.log(20.0), pd.Timestamp("2027-01-01"))["central"]
+    assert abs(g.iloc[0] - 20.0) < 1e-9 and abs(g.iloc[30] - 80.0) < 1e-9
+    # with the gap from today's price closing at speed phi, the simulated path is the intended month-by-month mix of
+    # the market's and the model's paths, and equals the market's where its weight is 1
+    months = pd.date_range("2026-12-01", periods=48, freq="MS")
+    mu, phi, f = np.log(32.0), 0.95, pd.Series(np.linspace(68, 24, 48), index=months)
+    c = MB.blend({"central": f}, 0.17, mu, months[0], phi=phi)["central"]
+    cent = F.gas_centre({"mu_g": mu, "phi_g": phi}, months, 1.0, c)
+    gap = phi ** (np.arange(48) + 1)
+    path = cent + gap * (np.log(66.0) - cent[0])
+    mkt = np.log(f.values) + gap * (np.log(66.0) - np.log(f.values[0]))
+    mod = mu + gap * (np.log(66.0) - mu)
+    w = MB.month_weights(months, 0.17, months[0])
+    assert np.allclose(path, w * mkt + (1 - w) * mod) and np.allclose(path[24:], mkt[24:])
 
 
 if __name__ == "__main__":
