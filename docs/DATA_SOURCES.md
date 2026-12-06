@@ -59,7 +59,7 @@ PESTEL workbook is read in place from `outlook.pestel_workbook`.
 
 | Where (config `[outlook]`) | What | Load with |
 |---|---|---|
-| `pestel_workbook` | Your PESTEL workbook (`Combined PESTEL.xlsx` layout): 60 factors with yearly impacts and weights, Cost Attribution, Model 1 and Model 2 | `outlook` |
+| `pestel_workbook` (default: newest .xlsx in `data/inbox/pestel`) | Your PESTEL workbook (`Combined PESTEL.xlsx` layout): the live PESTEL's starting factor set (60 factors, categories, relative importance, 2025 views). Not a separate model on the Synthesis page since 6 Dec 2026 | `pestel` |
 | `third_party_dir` (default `data/inbox/third_party`) | Consultants' and market forecasts, recognised by content: Aurora *GBR Power Renewables Market Forecast*, Cornwall Insight *GB Power Curve Databook* (.xlsm), Bloomberg *EnergyForwards*, or any other provider as a CSV in the template layout. Every edition is kept. **Licensed to you; stored under `data/` only and shown only in the signed-in portal** | `outlook` |
 
 ### Oil and gas field reserves (GOGET)

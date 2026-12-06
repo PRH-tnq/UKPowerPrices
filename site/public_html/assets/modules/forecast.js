@@ -79,7 +79,7 @@ App.register({
           h("div", { class: "field" }, "Quick", quick),
           h("label", { class: "field" }, "Scenario", App.select(Object.entries(SCEN), st.scenario, (v) => { st.scenario = v; load(); })),
           h("label", { class: "field check" }, cmp, " Compare scenarios"),
-          h("label", { class: "field check", title: "Annual forecasts from the PESTEL model, consultants and market forwards (Synthesis page)" },
+          h("label", { class: "field check", title: "Annual forecasts from consultants, DESNZ and market forwards (Synthesis page)" },
             oth, " Other forecasts"),
           M.toggle(),
           h("span", { class: "spacer" }),

@@ -5,7 +5,11 @@ The workbook holds, for each of the six PESTEL categories, ten factors with year
 Attribution' table (each category's share of what drives the wholesale price, by year), Model 1 (a low / base /
 high band) and Model 2 (factor-weighted effects on a 2025 baseline, less an LNG-supply offset).
 
-Two uses here:
+Use now: the starting factor set (names, categories, relative importance, 2025 views) of the live, news-weighted
+PESTEL (pestel/engine.py, catalogue.py) - see `workbook_path`. The workbook lives in data/inbox/pestel.
+
+Retired on 6 Dec 2026 (kept below for reference): the workbook's standalone price path on the Synthesis page, so
+that there is one PESTEL, kept current by the news. Formerly:
 
 1. **PESTEL model, as built** (`model_as_built`). Model 2 is recomputed from the factor rows exactly as the
    workbook does it:
@@ -77,6 +81,20 @@ def _header_map(row) -> dict:
         elif "importance" in k and "%" in k:
             out["weight"] = i
     return out
+
+
+def workbook_path(cfg) -> Path | None:
+    """`outlook.pestel_workbook` if set (absolute, or relative to the pipeline folder); else the newest .xlsx in
+    data/inbox/pestel. Every source for the model lives under data/."""
+    from ..config import PIPELINE_DIR
+    raw = str(cfg.get("outlook", "pestel_workbook", default="") or "").strip()
+    if raw:
+        p = Path(raw)
+        return p if p.is_absolute() else (PIPELINE_DIR / p).resolve()
+    folder = Path(cfg.inbox_dir) / "pestel"
+    files = sorted((f for f in folder.glob("*.xlsx") if not f.name.startswith("~$")), key=lambda f: f.stat().st_mtime) \
+        if folder.exists() else []
+    return files[-1] if files else None
 
 
 def read_workbook(path: str | Path) -> dict:

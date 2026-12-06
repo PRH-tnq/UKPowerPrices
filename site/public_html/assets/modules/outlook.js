@@ -1,4 +1,4 @@
-/* Synthesis: UKPP's forecast beside the PESTEL model and other organisations' forecasts, a divergence test and the
+/* Synthesis: UKPP's forecast beside other organisations' forecasts and market forward prices, a divergence test and the
    averaged synthesis. Written by `ukpp outlook`; UKPP's own forecast is never changed. */
 App.register({
   id: "outlook",
@@ -7,7 +7,7 @@ App.register({
     const d = await api("outlook.latest");
     if (!d.meta) {
       view.append(h("div", { class: "panel" }, App.empty("No comparison yet",
-        "Set outlook.pestel_workbook in pipeline/config.toml and put forecasters' files in data\\inbox\\third_party, then press Update all data " +
+        "Put forecasters' files in data\\inbox\\third_party, then press Update all data " +
         "(or run python -m ukpp outlook and python -m ukpp sync).")));
       return;
     }
@@ -34,8 +34,6 @@ App.register({
     const chartEl = h("div", { class: "chart-box tall" });
     const tableEl = h("div", { class: "table-wrap" });
     const togglesEl = h("div", { class: "chips" });
-    const pestelChart = h("div", { class: "chart-box" });
-    const pestelEl = h("div", {});
     view.append(
       h("div", { class: "page-actions" }, MN.toggle(), h("span", { class: "spacer" }), App.snapshotButton()),
       banner,
@@ -46,14 +44,12 @@ App.register({
         chartEl,
         h("p", { class: "note" }, `Each organisation's figures are put on one basis (${MN.unit()}) with ONS CPI` +
           (meta.cpi_to ? ` (published to ${meta.cpi_to})` : "") + `, then ${fmt.num(100 * (meta.future_inflation || 0.02), 0)}% a year. ` +
-          "Bloomberg forwards are market prices (nominal) and appear only for whole calendar years. " +
+          "Market forward prices (Smart Energy, Bloomberg, LCCC) are money of the day and appear for whole calendar years. " +
+          "PESTEL is not a separate model here: the live, news-weighted PESTEL adjusts UKPP's own forecast (PESTEL page). " +
           "The synthesis is the plain average of the ticked models; the Forecast page is unchanged.")),
       h("div", { class: "panel" }, h("div", { class: "panel-head" }, h("h2", {}, "Year by year"), h("span", { class: "spacer" }),
         h("button", { class: "btn small", onclick: () => download() }, "Download CSV")), tableEl),
-      h("div", { class: "panel" }, h("div", { class: "panel-head" }, h("h2", {}, "Sources and editions")), sourcesTable()),
-      h("div", { class: "panel" }, h("div", { class: "panel-head" }, h("h2", {}, "Your 2025 PESTEL workbook"),
-        h("span", { class: "muted" }, "Reference: the live, news-weighted analysis that feeds UKPP is on the PESTEL page")), pestelChart,
-        h("details", { class: "note" }, h("summary", {}, "Workbook factor register (60 factors)"), pestelEl)));
+      h("div", { class: "panel" }, h("div", { class: "panel-head" }, h("h2", {}, "Sources and editions")), sourcesTable()));
 
     for (const m of shown) {
       const cb = h("input", { type: "checkbox", checked: include.has(m.code), onchange: (e) => {
@@ -91,8 +87,8 @@ App.register({
       if (!outsideTicked().length) {
         banner.className = "panel banner warn";
         banner.append(h("strong", {}, "No outside forecast is in the synthesis, so it is not shown."),
-          ` Every third-party edition and the PESTEL workbook is more than ${meta.max_age_months || 12} months old, and the synthesis would just repeat UKPP. `
-          + "Tick an older model below to compare against it anyway, or save newer Aurora, Cornwall Insight or Bloomberg files in your Third Party folder and click Update all data.");
+          ` Every outside forecast is more than ${meta.max_age_months || 12} months old, and the synthesis would just repeat UKPP. `
+          + "Tick an older model below to compare against it anyway, or save newer Aurora, Cornwall Insight or Bloomberg files in data\\inbox\\third_party and click Update all data.");
         return;
       }
       banner.className = "panel banner " + (div.length ? "warn" : "ok");
@@ -173,38 +169,7 @@ App.register({
         ...rows.map((r) => [r.year, ...shown.map((m) => centralOf(m.code)[r.year] ?? ""), r.synthesis, r.low, r.high, r.dev, r.diverges ? 1 : 0])]);
     }
 
-    async function drawPestel() {
-      const p = await api("outlook.pestel");
-      if (!p.effects.length) { pestelChart.append(App.empty("No PESTEL workbook imported", "Set outlook.pestel_workbook in config.toml.")); return; }
-      const cats = ["Political", "Economic", "Social", "Technological", "Environmental", "Legal"];
-      const CC = ["#b4436c", "#2f5bea", "#5d8c3a", "#6b4fbb", "#0f8b8d", "#a86b00"];
-      const yrs = [...new Set(p.effects.map((r) => +r.year))];
-      App.chart(pestelChart, { type: "bar", data: { labels: yrs.map(String), datasets: cats.map((c, i) => ({ label: c, backgroundColor: CC[i],
-          data: yrs.map((y) => MN.annualFromReal(+(p.effects.find((r) => +r.year === y && r.category === c) || {}).effect || 0, y, ref)) })) },
-        ariaLabel: "PESTEL overlay by category", options: { scales: { x: { stacked: true }, y: { stacked: true, title: { display: true, text: "£/MWh" } } },
-          plugins: { tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${fmt.num(c.raw, 2)}`,
-            footer: (items) => `Total: ${fmt.num(items.reduce((a, b) => a + b.raw, 0), 2)}` } } } } });
-      const pm = meta.pestel || {};
-      pestelEl.append(h("p", { class: "note" },
-        `From ${pm.file || "the PESTEL workbook"}. Factors marked "in UKPP" are already forecast by this system (gas, the wind/solar/nuclear build-out, demand) and are left out of the overlay so they are not counted twice. ` +
-        "The PESTEL model on the chart above is the workbook's Combined Models path (Model 1 and Model 2 averaged)" +
-        (pm.rebase_shift ? `, moved ${fmt.num(pm.rebase_shift, 1)} £/MWh so its 2025 baseline matches the actual 2025 average` : "") + ". " +
-        (pm.check_years_differ && Object.keys(pm.check_years_differ).length
-          ? `Recomputed Model 2 matches the workbook in every year except ${Object.keys(pm.check_years_differ).join(", ")}, where the workbook's Economic total cell (=-V111) leaves out that year's Economic factors.`
-          : "Recomputed Model 2 matches the workbook's own figures.")));
-      const byF = {};
-      for (const r of p.factors) (byF[r.category + "|" + r.factor_no] = byF[r.category + "|" + r.factor_no] || { ...r, y: {} }).y[+r.year] = r;
-      const show = [yrs[0], 2030, yrs[yrs.length - 1]].filter((y, i, a) => a.indexOf(y) === i);
-      pestelEl.append(h("div", { class: "table-wrap" }, h("table", { class: "data" },
-        h("thead", {}, h("tr", {}, h("th", {}, "Category"), h("th", {}, "Factor"), h("th", { class: "num" }, "Weight"),
-          ...show.map((y) => h("th", { class: "num" }, `${y} likely (low–high)`)), h("th", {}, "Trend"), h("th", {}, "In UKPP?"))),
-        h("tbody", {}, ...Object.values(byF).map((f) => h("tr", { class: f.captured_by ? "muted" : "" },
-          h("td", {}, f.category), h("td", {}, f.factor), h("td", { class: "num" }, fmt.num(+f.weight, 0) + "%"),
-          ...show.map((y) => { const r = f.y[y]; return h("td", { class: "num nowrap" }, r ? `${fmt.num(+r.likely, 0)} (${fmt.num(+r.lower, 0)}–${fmt.num(+r.upper, 0)})` : "–"); }),
-          h("td", {}, (f.y[show[0]] || {}).trend || ""), h("td", { class: "small" }, f.captured_by ? "yes: " + f.captured_by : "no")))))));
-    }
 
     draw();
-    drawPestel().catch((e) => App.errorBox(pestelChart, e));
   },
 });

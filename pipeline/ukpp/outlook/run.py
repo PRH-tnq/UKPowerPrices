@@ -1,6 +1,6 @@
 """`ukpp outlook`: import new third-party editions and the PESTEL workbook, compare all models, write the synthesis.
 
-Writes data/lake/outlook/{models,values,synthesis,pestel_factor,pestel_effect}.parquet and meta.json, and flags
+Writes data/lake/outlook/{models,values,synthesis}.parquet and meta.json, and flags
 them for `ukpp sync`. Every value is converted to real GBP of the year of the latest UKPP forecast
 (`ref_year`) with ONS CPI (basis.py). UKPP's own forecast is read, never changed.
 """
@@ -125,57 +125,12 @@ def run(cfg, lake, force: bool = False) -> dict:
         add_model("UKPP_MODEL", "UKPP model only (before PESTEL)", "own_overlay", in_syn=False,
                   notes="UKPP's quantitative model without the live PESTEL adjustment (PESTEL page)")
 
-    # ---- PESTEL
-    wb_path = oc("pestel_workbook")
+    # ---- PESTEL: the live, news-weighted PESTEL (pestel/engine.py) adjusts UKPP's forecast; the workbook is its
+    # starting factor set only. The workbook's own standalone price path (Model 1 / Model 2) was dropped from the
+    # Synthesis on 6 Dec 2026 (one PESTEL, kept current by the news), so its tables are no longer written.
     pestel_info = {}
-    if wb_path and Path(wb_path).exists():
-        try:
-            wbk = PE.read_workbook(wb_path)
-            override = oc("pestel_captured")
-            if override is not None:                            # config list of factor-name fragments
-                frag = [str(x).lower() for x in override]
-                wbk["factors"]["captured_by"] = wbk["factors"]["factor"].map(
-                    lambda n: "set in config" if any(f in n.lower() for f in frag) else None)
-            chk = PE.check(wbk)
-            yrs = sorted(wbk["factors"]["year"].unique())
-            pm = PE.model_as_built(wbk, years=yrs)
-            shift = 0.0
-            if oc("pestel_rebase", True) and len(act):
-                a25 = act[act.index.year == 2025]
-                if len(a25) >= 300:
-                    shift = float(a25.mean()) - wbk["baseline"]
-            vin = datetime.fromtimestamp(Path(wb_path).stat().st_mtime).date()
-            add_model("PESTEL", "PESTEL model (Phil, 2025)", "pestel", provider="Own PESTEL workbook", vintage=vin,
-                      basis=PE.BASIS, source_file=wb_path,
-                      notes=(f"Model 1 and Model 2 averaged, as the workbook's Combined Models sheet; shifted "
-                             f"{shift:+.1f} from the GBP {wbk['baseline']:.0f} 2025 baseline to the actual 2025 average"
-                             if shift else "Model 1 and Model 2 averaged, as the workbook's Combined Models sheet"))
-            for sc in ("central", "low", "high"):
-                add_values("PESTEL", sc, [pd.Timestamp(y, 1, 1) for y in pm.index], (pm[sc] + shift).values, PE.BASIS, "A")
-            ov_years = [y for y in ukpp_ann.index if y >= ref_year]
-            ov = PE.overlay(wbk, ov_years)          # the 2025 workbook's overlay, kept for reference in meta only
-            f25 = float(defl.to_real([1.0], [pd.Timestamp(2025, 1, 1)], PE.BASIS, ref_year).iloc[0])
-            fac = wbk["factors"].copy()
-            fac.to_parquet(out_dir / "pestel_factor.parquet", index=False)
-            eff = PE.category_effects(wbk)
-            eff["effect"] = eff["effect"] * f25
-            eff = eff.merge(wbk["attr"], on=["year", "category"], how="left")
-            eff.to_parquet(out_dir / "pestel_effect.parquet", index=False)
-            bad = chk[chk.abs() > 0.05]
-            pestel_info = {"file": Path(wb_path).name, "baseline": wbk["baseline"], "rebase_shift": round(shift, 2),
-                           "check_max_gap": float(chk.abs().max()) if len(chk) else None,
-                           "check_years_differ": {int(k): float(v) for k, v in bad.items()},
-                           "captured": sorted(fac.loc[fac["captured_by"].notna(), "factor"].unique().tolist()),
-                           "overlay_2030": round(float(ov["likely"].get(2030, np.nan) * f25), 2) if 2030 in ov.index else None}
-            if len(bad):
-                msgs.append("PESTEL: recomputed Model 2 differs from the workbook's cached figure in "
-                            + ", ".join(f"{k} ({v:+.2f})" for k, v in bad.items())
-                            + " - the workbook's 2031 Economic cell (=-V111) drops that year's Economic factors")
-        except Exception as e:
-            msgs.append(f"PESTEL workbook could not be read: {type(e).__name__}: {e}")
-            log.exception("outlook: PESTEL")
-    elif wb_path:
-        msgs.append(f"PESTEL workbook not found: {wb_path}")
+    for old in ("pestel_factor.parquet", "pestel_effect.parquet"):
+        (out_dir / old).unlink(missing_ok=True)
 
     # ---- third-party forecasts
     store = TP.Store(lake.root)

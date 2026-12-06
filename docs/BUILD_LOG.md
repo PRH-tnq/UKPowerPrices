@@ -1,5 +1,16 @@
 # Build log
 
+## One PESTEL: the workbook's standalone view retired; workbook moved under data/ (6 Dec 2026)
+
+* Two PESTELs existed: the 2025 workbook's own price path (Model 1 / Model 2), shown on the Synthesis page as a
+  separate forecaster and frozen at 2025; and the live PESTEL (pestel/engine.py), re-weighted from the news every
+  update and scored as a change from UKPP's forecast. Decision (Phil): keep only the live PESTEL.
+* outlook/run.py no longer builds the "PESTEL" model or the pestel_factor / pestel_effect tables; sync clears their
+  old rows. The Synthesis page's workbook panel is removed; reminders, glossary and report wording updated.
+* The workbook remains the live PESTEL's starting factor set (names, categories, importance, 2025 views). Moved
+  from OneDrive to `data/inbox/pestel` (checksum checked, original removed); `outlook.pestel_workbook` now defaults
+  to the newest .xlsx there (`outlook.pestel.workbook_path`). Every source for the model now lives under `data/`.
+
 ## LCCC, Smart Energy and DESNZ sources; forward gas path fixed; third-party files under data/ (6 Dec 2026)
 
 * Third-party files moved from OneDrive (Research and reports/Third Party) to `data/inbox/third_party`, now the

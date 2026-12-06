@@ -351,7 +351,7 @@ def run(cfg, lake, force: bool = False) -> dict:
 
     # 1. catalogue
     wf = None
-    wb_path = cfg.get("outlook", "pestel_workbook", default=None)
+    wb_path = WB.workbook_path(cfg)
     if wb_path and Path(wb_path).exists():
         try:
             wf = WB.read_workbook(wb_path)["factors"]

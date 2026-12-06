@@ -567,7 +567,7 @@ App.register({
         ["Skill", "Reduction in average forecast error compared with a naive forecast, out of sample."],
         ["q-value", "A p-value adjusted for testing many drivers at once (false discovery rate)."],
         ["Real and nominal", "Real prices are in today's money, adjusted for inflation with the ONS CPI. Nominal prices are in the money of each day."],
-        ["Synthesis", "The average of UKPP, the PESTEL workbook and other organisations' forecasts."]], "rtable-text")),
+        ["Synthesis", "The average of UKPP's forecast and other organisations' forecasts and market prices."]], "rtable-text")),
       h("p", { class: "rdisc" }, "Third-party forecasts are licensed to the owner of this system and are shown for internal use only. This report is for information and is not investment advice.")));
 
     // contents

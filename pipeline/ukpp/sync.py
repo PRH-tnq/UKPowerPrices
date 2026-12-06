@@ -409,7 +409,10 @@ def _sync_outlook(sink, lake, full: bool) -> dict:
     sink.upsert("outlook_meta", ["k", "v"], [["latest", meta]], ["k"])
     for name, keys in (("pestel_factor", ["category", "factor_no", "year"]), ("pestel_effect", ["year", "category"])):
         f = d / f"{name}.parquet"
-        if f.exists():
+        if not f.exists():          # the workbook's standalone view was retired (6 Dec 2026): clear its old rows
+            out[name + "_cleared"] = sink.delete_in(name, "category", ["Political", "Economic", "Social", "Technological",
+                                                                        "Environmental", "Legal"])
+        else:
             df = pd.read_parquet(f)
             cols = [c for c in df.columns if c in {"pestel_factor": ["category", "factor_no", "year", "factor", "trend", "lower",
                     "likely", "upper", "weight", "captured_by"], "pestel_effect": ["year", "category", "effect", "share"]}[name]]

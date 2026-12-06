@@ -48,20 +48,22 @@ def collect(cfg, lake, today: date | None = None, synthesis_included: list | Non
                                 "title": f"{prov}: newer edition needed",
                                 "message": f"The {prov} edition loaded is from {latest[prov]:%B %Y} ({age:.0f} months old), "
                                            f"so it no longer counts in the Synthesis or the gas path. Save the latest "
-                                           f"edition in your Third Party folder and click Update all data."})
+                                           f"edition in data\\inbox\\third_party and click Update all data."})
         fwd = latest[[p for p in latest.index if "forward" in p.lower()]]
         days = int(cfg.get("forecast", "forward_max_age_days", default=45))
         if len(fwd) and (pd.Timestamp(today) - fwd.max()).days > days:
             out.append({"key": "forwards", "level": "info", "title": "Forward prices out of date",
                         "message": f"The newest forward curve is from {fwd.max():%d %B %Y}, older than {days} days, so the "
-                                   "gas path uses the forecasters' views instead. A fresh Bloomberg export in the Third "
-                                   "Party folder would anchor it to the market."})
+                                   "gas path uses the forecasters' views instead. The Smart Energy market desk is read "
+                                   "every update; check its line in python -m ukpp probe, or save a fresh Bloomberg "
+                                   "export in data\\inbox\\third_party."})
     if synthesis_included is not None and not [c for c in synthesis_included if not str(c).startswith("UKPP")]:
         mx = cfg.get("outlook", "max_age_months", default=12)
         out.append({"key": "synthesis_outside", "level": "action", "title": "No outside forecasts in the Synthesis",
-                    "message": f"Every third-party forecast and your PESTEL workbook is more than {mx} months old, so the "
-                               "Synthesis would be UKPP alone and is not drawn. Save newer Aurora, Cornwall Insight or "
-                               "Bloomberg files in your Third Party folder (or an updated PESTEL workbook) and click Update all data."})
+                    "message": f"Every outside forecast is more than {mx} months old, so the Synthesis would be UKPP "
+                               "alone and is not drawn. Save newer Aurora, Cornwall Insight or Bloomberg files in "
+                               "data\\inbox\\third_party and click Update all data (the DESNZ, LCCC and Smart Energy "
+                               "views are fetched automatically)."})
     keys = {"entsoe": "European day-ahead power prices (ENTSO-E token)", "gie": "EU gas storage (GIE AGSI+ key)"}
     for k, what in keys.items():
         if not cfg.get("api_keys", k, default=""):
