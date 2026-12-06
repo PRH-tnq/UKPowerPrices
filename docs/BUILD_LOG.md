@@ -1,5 +1,28 @@
 # Build log
 
+## Enhancements: CfD build-out, Elexon forecasts, UK carbon prices and the UK-EU link, market weight (6 Dec 2026)
+
+* Build-out: projects with a CfD round now build with the delivery rate of rounds at least 4 years old
+  (AR1-AR4: 0.92 of 18.7 GW judged), at a technology lag from the award year (`pipeline_build.cfd_delivery`).
+* Elexon system forecasts as issued (fetch job `elexon_forecasts`; WINDFOR from 2020, NDFD from 2023, FOU2T14D
+  from 2022; `lake/elexon_fc/issues.parquet`). Features for the short-term model are ready (`short.py official=`)
+  but stay off until the history is loaded and a walk-forward test shows they help.
+* UK carbon prices were never in the lake: the UK ETS auction report has two title lines above its column names,
+  which the manual importer read as the header. `files._read_any` now finds the header row; the value column falls
+  back to "Clearing Price". 139 auctions (Jun 2021 - Dec 2026) loaded; history now costs carbon at the UK price
+  (about GBP 60/t) rather than the EU one (about GBP 70/t) from May 2021.
+* UK-EU ETS link from 1 Jan 2028 (`anchors.carbon_link`): the UK allowance moves to the EU price in GBP by then.
+  Carbon Price Support assumed to stay. Policy judgement, documented in FORECAST.md; `forecast.carbon_link`.
+* Market weight learned from the LCCC record (`forecast/market_blend.py`): weight on market forwards 0.17 from 23
+  quarters. Central path (real 2026 GBP/MWh) 2027 125 -> 123, 2028 83 -> 93, 2029 68 -> 81, 2030 68 -> 78.
+  `forecast.market_weight = 1` restores the market curve.
+* Short-term model: non-linear test (walk-forward 2018-2026). Gradient boosting alone beat ridge to a week ahead
+  but lost beyond two weeks; the average of ridge and gradient boosting beat ridge at every horizon (MAE 2-4% lower
+  over the whole test, 5-7% over the last three years). Decision (Phil): gradient boosting alone up to 7 days, the
+  average beyond (`forecast.short_model = "boost7"`, default) when scikit-learn is installed; ridge alone otherwise.
+  Boosting alone was best at 1-3 days over the last three years; the average was slightly better over the whole
+  test. Adds a few minutes to a forecast run.
+
 ## One PESTEL: the workbook's standalone view retired; workbook moved under data/ (6 Dec 2026)
 
 * Two PESTELs existed: the 2025 workbook's own price path (Model 1 / Model 2), shown on the Synthesis page as a

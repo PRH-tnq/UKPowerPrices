@@ -21,6 +21,13 @@ Carbon. The carbon cost of gas plants (UK ETS allowance + Carbon Price Support):
 set (UK ETS allowance, real GBP/tCO2 by year, e.g. {2030 = 70, 2035 = 90}; Carbon Price Support GBP 18/t added);
 else the forecasters' carbon paths (Aurora, Cornwall Insight; ETS + CPS), age-weighted like gas, starting from
 today's carbon price and reaching their path over 12 months; else held at the latest real value.
+
+UK-EU link. The UK and EU agreed to link their emissions trading schemes from 1 January 2028, after which UK and EU
+allowances can be used in either scheme and their prices should become one. Unless `forecast.carbon_link = false`,
+the UK allowance part of whichever path is chosen above is moved, step by step, to today's EU allowance price in GBP
+(held in real terms) by `forecast.carbon_link_date` (default 2028-01-01) and kept there. Carbon Price Support (GBP
+18/t, a UK tax) is assumed to stay. This is a policy judgement: if the link slips or Carbon Price Support is
+scrapped, set the options accordingly.
 """
 from __future__ import annotations
 
@@ -165,8 +172,36 @@ def gas_forward(lake, cfg, model: dict, months: pd.DatetimeIndex, lc: pd.Series,
                   "editions": note.get("editions", [])}
 
 
+LINK_DATE = "2028-01-01"
+
+
+def carbon_link(cfg, model: dict, s: pd.Series, note: dict, as_of: pd.Timestamp | None) -> tuple[pd.Series, dict]:
+    """Move the UK allowance part of carbon path `s` (GBP/MWh thermal, incl. Carbon Price Support) to today's EU
+    allowance in GBP by the link date: a straight line from the first month to the link date, then the EU price."""
+    eua = model.get("last_eua_gbp")
+    if not cfg.get("forecast", "carbon_link", default=True) or not eua or s is None or not len(s):
+        return s, note
+    link = pd.Timestamp(cfg.get("forecast", "carbon_link_date", default=LINK_DATE))
+    start = pd.Timestamp(as_of) if as_of is not None else s.index[0]
+    span = max((link - start).days, 1)
+    w = np.clip(np.array([(t - start).days for t in s.index], dtype=float) / span, 0, 1)
+    target = (float(eua) + F.CPS[-1][1]) * F.EF_GAS_T_PER_MWH_TH
+    out = pd.Series(s.values * (1 - w) + target * w, index=s.index)
+    note = dict(note, uk_eu_link={"from": str(link.date()), "eua_gbp_per_t": round(float(eua), 1),
+                                  "uka_gbp_per_t_now": round(float(s.iloc[0]) / F.EF_GAS_T_PER_MWH_TH - F.CPS[-1][1], 1)})
+    if (out.index.year == 2030).any():
+        note["gbp_per_t_2030"] = round(float(out[out.index.year == 2030].mean()) / F.EF_GAS_T_PER_MWH_TH, 1)
+    return out, note
+
+
 def carbon_path(cfg, model: dict, months: pd.DatetimeIndex, lake=None, as_of: pd.Timestamp | None = None,
                 real_year: int | None = None) -> tuple[pd.Series | None, dict]:
+    s, note = _carbon_path(cfg, model, months, lake, as_of, real_year)
+    return carbon_link(cfg, model, s, note, as_of)
+
+
+def _carbon_path(cfg, model: dict, months: pd.DatetimeIndex, lake=None, as_of: pd.Timestamp | None = None,
+                 real_year: int | None = None) -> tuple[pd.Series | None, dict]:
     if not model.get("carbon"):
         return None, {"included": False, "note": "no carbon prices in the lake (UK.CARBON.UKA / EU.CARBON.EUA)"}
     last = float(model.get("last_carbon_th", 0.0))

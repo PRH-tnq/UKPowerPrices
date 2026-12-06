@@ -173,6 +173,45 @@ def history_stats(p, m, techs, mw_lo: float = 0, mw_hi: float = np.inf) -> dict:
             "era_from": ERA_FROM}
 
 
+# Contracts for Difference. A consented project that has won a CfD is far likelier to be built, and does not go
+# stale with age as other consents do (REPD history: solar with a CfD still had a 30% chance four years after
+# consent, without one 9%). Its chance is the delivery record of the CfD rounds old enough to judge (awarded at least
+# CFD_JUDGE_YEARS ago): capacity operating or under construction, plus half of what is still only consented, over
+# all capacity awarded (cancelled and shelved count as failures). On the REPD of Dec 2026 that is about 0.92
+# (rounds 1-4). Timing: the round's award year plus a typical award-to-operation time; if that has passed, spread
+# over the next months as for other consents. Checked 6 Dec 2026.
+CFD_ROUND_YEAR = {"AR1": 2015, "AR2": 2017, "AR3": 2019, "AR4": 2022, "AR5": 2023, "AR6": 2024, "AR7": 2026,
+                  "AR7a": 2026}
+CFD_JUDGE_YEARS = 4
+CFD_DELIVERY_Y = {"wind_offshore": 5.0, "wind_onshore": 3.0, "solar_pv": 2.5, "battery": 2.0}
+CFD_MIN_MW = 1000.0
+
+
+def _cfd_year(rnd) -> int | None:
+    """Award year of a CfD round label ('AR6', 'AR6 & AR7a' -> the latest named)."""
+    import re
+    ys = [CFD_ROUND_YEAR[k] for k in re.findall(r"AR\d+a?", str(rnd or "")) if k in CFD_ROUND_YEAR]
+    return max(ys) if ys else None
+
+
+def cfd_delivery(p: pd.DataFrame, today: pd.Timestamp | None = None) -> dict:
+    """Delivery rate of CfD rounds awarded at least CFD_JUDGE_YEARS ago (capacity-weighted), or {} if too little."""
+    today = today or pd.Timestamp.today().normalize()
+    if "cfd_round" not in p:
+        return {}
+    q = p[p["cfd_round"].notna() & p["technology"].isin(list(CFD_DELIVERY_Y))].copy()
+    q["year"] = q["cfd_round"].map(_cfd_year)
+    q = q[q["year"].notna() & (q["year"] <= today.year - CFD_JUDGE_YEARS)]
+    mw = q["mw"].fillna(0.0)
+    st = q["status"].replace({"retired": "operating", "mothballed": "operating"})
+    total = float(mw.sum())
+    if total < CFD_MIN_MW:
+        return {}
+    ok = float(mw[st.isin(["operating", "construction"])].sum()) + 0.5 * float(mw[st == "permitted"].sum())
+    return {"p_build": round(ok / total, 3), "judged_mw": round(total), "rounds": sorted(q["cfd_round"].unique().tolist()),
+            "failed_mw": round(float(mw[st.isin(DEAD)].sum()))}
+
+
 # build_factor -> multiple of the best year of the last RECORD_YEARS allowed for consented and planned projects
 PACE = {1.0: 1.0, 0.5: 0.75, 1.25: 1.5}
 RECORD_YEARS = 10
@@ -239,6 +278,8 @@ def capacity_paths(lake, months: pd.DatetimeIndex, build_factor: float = 1.0) ->
                                                            "n_built_with_dates")}
                                     for (t, b), d in stats_by_band.items()},
                         "very_large_min_lag_y": {t: v for t, v in VERY_LARGE_MIN_LAG_Y.items() if t in techs}}
+        cfd = cfd_delivery(p, today)
+        notes[group]["cfd"] = cfd
         est_comm = _first(qm, "commissioned", 1)
         est_dec = _first(qm, "decommissioned", 1)
         appr, start, subm = _first(qm, "planning_approved"), _first(qm, "construction_start"), _first(qm, "planning_submitted")
@@ -272,6 +313,12 @@ def capacity_paths(lake, months: pd.DatetimeIndex, build_factor: float = 1.0) ->
                 prob = st["p_finish_started"] if np.isfinite(st["p_finish_started"]) else 0.9
                 lag = st["lag_start_to_online_y"] if np.isfinite(st["lag_start_to_online_y"]) else lag_default / 2
                 base, spread = start.get(pid, today), SPREAD_MONTHS.get(tech, (12, 36, 48))[0]
+            elif r["status"] == "permitted" and cfd and _cfd_year(r.get("cfd_round")) and tech in CFD_DELIVERY_Y:
+                # holds a CfD: the CfD rounds' delivery record, timed from the award year (no ageing)
+                prob = cfd["p_build"]
+                base = pd.Timestamp(_cfd_year(r.get("cfd_round")), 7, 1)
+                lag = CFD_DELIVERY_Y[tech]
+                spread = SPREAD_MONTHS.get(tech, (12, 36, 48))[1]
             elif r["status"] == "permitted":
                 prob = st["p_build_consented"] if np.isfinite(st["p_build_consented"]) else 0.4
                 a0 = appr.get(pid)

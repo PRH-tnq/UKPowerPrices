@@ -47,6 +47,10 @@ forward_max_age_days = 45    # forwards older than this are ignored
 gas_history_from = "2005-01-01"   # history used for how fast gas reverts (SAP + World Bank European gas before 2018)
 gas_level_years = 10         # the long-run gas level = real average of this many recent years
 # carbon_price_path = { 2030 = 70, 2035 = 90 }   # UK ETS allowance, real GBP/tCO2 (default: held at the latest)
+# short_model = "boost7"             # short-term: gradient boosting to 7 days, then its average with ridge
+#                                    ("blend" = the average throughout; "ridge" = ridge alone)
+# carbon_link = true                 # UK allowance moves to the EU price by the UK-EU ETS link date (false = off)
+# carbon_link_date = "2028-01-01"
 
 [outlook]
 # Other views of the GB price beside UKPP's own forecast (`ukpp outlook`, the Synthesis page).

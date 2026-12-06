@@ -206,7 +206,9 @@ def check_outlook(w: Path):
     d = w / "lake" / "outlook"
     m = pd.read_parquet(d / "models.parquet")
     codes = set(m["code"])
-    assert {"UKPP", "UKPP_MODEL", "PESTEL", "ACTUAL"} <= codes, codes
+    assert {"UKPP", "UKPP_MODEL", "ACTUAL"} <= codes, codes
+    assert "PESTEL" not in codes, "the workbook's standalone PESTEL view was retired on 6 Dec 2026"
+    assert not (d / "pestel_factor.parquet").exists() and not (d / "pestel_effect.parquet").exists()
     assert {"A_202601", "CI_202603", "BF_202601", "EC_202602"} <= codes, codes
     v = pd.read_parquet(d / "values.parquet")
     assert v["value_real"].notna().all()

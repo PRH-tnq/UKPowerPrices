@@ -92,6 +92,7 @@ def run(cfg, lake, end: date | None = None, demand_growth: float | None = None) 
 
     # ---- short-term (with weather forecasts for the target day, up to 7 days ahead, when archived ones exist)
     from ..fetchers import openmeteo_fc as WF
+    S.SHORT_MODEL = str(cfg.get("forecast", "short_model", default="boost7")).lower()
     wx_hist, wx_live, wx_info = S.weather_fc(panel, WF.read_leads(lake), WF.read_issued(lake))
     oos, _ = S.walk_forward(panel, wx=wx_hist)
     sk_short = S.skill_table(oos)
@@ -136,6 +137,11 @@ def run(cfg, lake, end: date | None = None, demand_growth: float | None = None) 
     carbon, carbon_note = A.carbon_path(cfg, model, months, lake, t0, t0.year)
     central_caps = caps_lc(1.0)
     fwd, fwd_note = A.gas_forward(lake, cfg, model, months, central_caps[2], carbon, t0, t0.year)
+    if fwd and fwd_note.get("kind") == "market":         # market vs model weight, learned from the LCCC record
+        from . import market_blend as MB
+        w_mkt, mb_note = MB.learn(cfg, lake, mdf, t0)
+        fwd = MB.blend(fwd, w_mkt, model["mu_g"])
+        fwd_note = dict(fwd_note, market_weight=mb_note)
 
     # the hourly model (forecast/hourly.py) when the half-hourly history is in the lake and it tests no worse
     from . import hourly as H

@@ -116,7 +116,62 @@ def _prepare(f: pd.DataFrame, train_mask: pd.Series):
     return keep, means
 
 
-def _fit_h(X: pd.DataFrame, y: pd.Series):
+# Non-linear partner. Tested 6 Dec 2026 (walk-forward 2018-2026, horizons 1-60 days, MAE in GBP/MWh):
+#            whole test                 last three years
+#   h    ridge   boosting  average    ridge   boosting  average
+#   1    12.56   12.32     12.18      11.89   11.16     11.34
+#   2    16.21   15.75     15.61      14.94   13.92     14.12
+#   3    17.69   17.35     17.21      16.08   15.10     15.15
+#   7    20.72   20.68     20.30      18.22   16.94     16.93
+#  14    23.93   24.58     23.87      19.74   18.85     18.74
+#  30    28.80   29.11     28.36      21.26   20.54     20.20
+#  60    31.57   32.88     31.45      24.88   23.23     23.17
+# `forecast.short_model`: "boost7" (default, Phil's choice of 6 Dec 2026): gradient boosting alone up to 7 days,
+# the average of ridge and gradient boosting beyond (boosting alone was best over the last three years at 1-3 days;
+# the average was best over the whole test). "blend": the average at every horizon. "ridge": ridge alone. Without
+# scikit-learn, ridge alone. Adds a few minutes to a forecast run.
+BOOST_ALONE_MAX_H = 7
+SHORT_MODEL = "boost7"
+_GB_WARNED = False
+
+
+class _GB:
+    def __init__(self, X: np.ndarray, y: np.ndarray):
+        from sklearn.ensemble import HistGradientBoostingRegressor
+        self.m = HistGradientBoostingRegressor(max_iter=300, learning_rate=0.05, max_leaf_nodes=15, min_samples_leaf=40,
+                                               l2_regularization=1.0, loss="absolute_error", random_state=0).fit(X, y)
+
+    def predict(self, X: np.ndarray) -> np.ndarray:
+        return self.m.predict(X)
+
+
+class _Avg:
+    def __init__(self, a, b):
+        self.a, self.b = a, b
+
+    def predict(self, X: np.ndarray) -> np.ndarray:
+        return 0.5 * self.a.predict(X) + 0.5 * self.b.predict(X)
+
+
+def _fit_h(X: pd.DataFrame, y: pd.Series, h: int = 0):
+    global _GB_WARNED
+    ridge, alpha = _fit_ridge(X, y)
+    if SHORT_MODEL not in ("blend", "boost7"):
+        return ridge, alpha
+    try:
+        gb = _GB(X.values, y.values)
+        if SHORT_MODEL == "boost7" and h <= BOOST_ALONE_MAX_H:
+            return gb, alpha
+        return _Avg(ridge, gb), alpha
+    except ImportError:
+        if not _GB_WARNED:
+            log.warning("short-term model: scikit-learn is not installed, so ridge alone is used "
+                        "(conda install -n ukpp scikit-learn adds the non-linear partner)")
+            _GB_WARNED = True
+        return ridge, alpha
+
+
+def _fit_ridge(X: pd.DataFrame, y: pd.Series):
     """Ridge with alpha chosen on the last 20% of the training rows."""
     n = len(X)
     cut = int(n * 0.8)
@@ -206,7 +261,8 @@ def weather_fc(panel: pd.DataFrame, leads: pd.DataFrame, issued: pd.DataFrame, h
     return hist, live, info
 
 
-def walk_forward(panel: pd.DataFrame, horizons=HORIZONS, wx: dict | None = None) -> tuple[pd.DataFrame, dict]:
+def walk_forward(panel: pd.DataFrame, horizons=HORIZONS, wx: dict | None = None,
+                 official: dict | None = None) -> tuple[pd.DataFrame, dict]:
     """Out-of-sample predictions for every day and horizon, plus standardised errors for the bands.
     `wx` = weather_fc()'s hist: forecast weather for the target day, as known at each origin."""
     f = features(panel)
@@ -222,6 +278,8 @@ def walk_forward(panel: pd.DataFrame, horizons=HORIZONS, wx: dict | None = None)
             cal = pd.concat([cal, wx[h]], axis=1)
         if h <= EU_NEXT_MAX_H:
             cal = pd.concat([cal, eu_next(panel)], axis=1)
+        if official and h in official and len(official[h].columns):
+            cal = pd.concat([cal, official[h]], axis=1)
         for i, r0 in enumerate(refits):
             r1 = refits[i + 1] if i + 1 < len(refits) else valid_days.max() + pd.Timedelta(days=1)
             known = f.index <= r0 - pd.Timedelta(days=h)            # targets already observed at the refit date
@@ -230,7 +288,7 @@ def walk_forward(panel: pd.DataFrame, horizons=HORIZONS, wx: dict | None = None)
             X = pd.concat([f[keep].fillna(means), cal.fillna(cal[tm].mean())], axis=1)
             if tm.sum() < 300:
                 continue
-            model, alpha = _fit_h(X[tm], target[tm])
+            model, alpha = _fit_h(X[tm], target[tm], h)
             pm = (f.index >= r0) & (f.index < r1) & y.notna().values & target.notna().values
             if not pm.any():
                 continue
@@ -274,7 +332,7 @@ def skill_table(oos: pd.DataFrame) -> pd.DataFrame:
 
 
 def forecast_now(panel: pd.DataFrame, oos: pd.DataFrame, horizons=HORIZONS, wx: dict | None = None,
-                 wx_live: dict | None = None) -> pd.DataFrame:
+                 wx_live: dict | None = None, official: dict | None = None) -> pd.DataFrame:
     """Fit on everything known now; median and 10/90% band per horizon from out-of-sample errors (last 3 years).
     `wx` / `wx_live` = weather_fc()'s hist and live: the latest issued forecast is used for the target day."""
     f = features(panel)
@@ -298,9 +356,11 @@ def forecast_now(panel: pd.DataFrame, oos: pd.DataFrame, horizons=HORIZONS, wx: 
                 log.info("forecast: tomorrow's European day-ahead prices not loaded yet (published about 12:00 CET); "
                          "the %d-day forecast uses their average instead", h)
             cal = pd.concat([cal, en], axis=1)
+        if official and h in official and len(official[h].columns):
+            cal = pd.concat([cal, official[h]], axis=1)
         cal = cal.fillna(cal[tm].mean())
         X = pd.concat([f[keep].fillna(means), cal], axis=1)
-        model, alpha = _fit_h(X[tm], target[tm])
+        model, alpha = _fit_h(X[tm], target[tm], h)
         x0 = X.loc[[t0]].values
         d = float(model.predict(x0)[0])
         g = oos[oos["h"] == h].sort_values("origin")

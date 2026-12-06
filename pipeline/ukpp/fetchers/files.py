@@ -17,15 +17,40 @@ from .. import registry
 from ..runlog import log
 
 
+def _header_row(raw: pd.DataFrame) -> int | None:
+    """Index of the first row (of the first 15) that names a date column and has at least two filled cells: files
+    such as the UK ETS auction report put title lines above the column names."""
+    for i in range(min(15, len(raw))):
+        cells = [str(v).strip().lower() for v in raw.iloc[i].tolist() if pd.notna(v) and str(v).strip()]
+        if len(cells) >= 2 and any(w in c for c in cells for w in DATE_WORDS):
+            return i
+    return None
+
+
 def _read_any(path: Path) -> pd.DataFrame:
     if path.suffix.lower() in (".xlsx", ".xls"):
-        return pd.read_excel(path)
-    for enc in ("utf-8-sig", "cp1252", "latin-1"):
-        try:
-            return pd.read_csv(path, encoding=enc)
-        except UnicodeDecodeError:
-            continue
-    raise ValueError(f"cannot decode {path}")
+        df = pd.read_excel(path)
+        raw = pd.read_excel(path, header=None)
+    else:
+        for enc in ("utf-8-sig", "cp1252", "latin-1"):
+            try:
+                df = pd.read_csv(path, encoding=enc)
+                raw = pd.read_csv(path, encoding=enc, header=None, skip_blank_lines=False, dtype=str,
+                                  on_bad_lines="skip", engine="python")
+                break
+            except UnicodeDecodeError:
+                continue
+        else:
+            raise ValueError(f"cannot decode {path}")
+    if any(any(w in str(c).lower() for w in DATE_WORDS) for c in df.columns):
+        return df
+    i = _header_row(raw)
+    if not i:                                            # no title lines found above the column names
+        return df
+    body = raw.iloc[i + 1:].reset_index(drop=True)
+    body.columns = [str(c).strip() if pd.notna(c) else f"col{k}" for k, c in enumerate(raw.iloc[i].tolist())]
+    log.info("%s: column names found on line %d (title lines above them skipped)", path.name, i + 1)
+    return body.dropna(how="all")
 
 
 def parse_dates(col: pd.Series, fmt: str | None = None, dayfirst: bool = True) -> pd.Series:
@@ -109,8 +134,7 @@ def import_manual(lake, cfg) -> int:
                 log.info("manual %s: %s has no %s/%s columns; using %r and %r", code, Path(f).name, dcol, vcol, g_d, g_v)
                 dcol, vcol = g_d, g_v
             dates = parse_dates(df[dcol], spec.get("date_format"), spec.get("dayfirst", True))
-            vals = pd.to_numeric(df[vcol].astype(str).str.replace(",", "").str.replace("£", "").str.replace("€", ""),
-                                 errors="coerce")
+            vals = pd.to_numeric(df[vcol].astype(str).str.replace(r"[^0-9.\-]", "", regex=True), errors="coerce")
             out = pd.DataFrame({"series_code": code, "obs_date": dates, "value": vals}).dropna()
             n = lake.write_daily(out)
             log.info("manual %-26s %6d rows from %s", code, n, Path(f).name)

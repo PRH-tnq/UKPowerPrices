@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import sys
 import tempfile
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -333,6 +333,55 @@ def check_desnz_eep():
     print("[ok] DESNZ EEP: newest edition found on GOV.UK, Annex M power, gas and carbon in three cases, loaded once")
 
 
+# ---------------------------------------------------------------- Elexon system forecasts (as issued)
+def check_elexon_fc():
+    from ukpp.fetchers import elexon_fc as EF
+    def routes(req):
+        _, url, params, _ = req
+        a = params["publishDateTimeFrom"]
+        day = date.fromisoformat(a[:10])
+        if url.endswith("/WINDFOR"):
+            if not a.endswith("22:15Z"):
+                return {"data": []}
+            pub = f"{day}T22:30:00Z"
+            hours = pd.date_range(pd.Timestamp(day) + pd.Timedelta(hours=21), periods=73, freq="h", tz="UTC")
+            return {"data": [{"publishTime": pub, "startTime": t.isoformat(), "generation": 10000 + day.day * 100}
+                             for t in hours]}
+        if url.endswith("/NDFD"):
+            return {"data": [{"publishTime": f"{day}T14:45:00Z", "forecastDate": str(day + timedelta(days=k)),
+                              "demand": 30000 + k} for k in range(2, 15)]}
+        if url.endswith("/FOU2T14D"):
+            if day < date(2026, 11, 28):
+                return {"data": []}
+            rows = []
+            for k in range(2, 15):
+                for ft, v in (("NUCLEAR", 4000 + day.day), ("CCGT", 20000), ("OCGT", 500), ("INTFR", 1000), ("INTNSL", 1400)):
+                    rows.append({"publishTime": f"{day}T23:00:00Z", "forecastDate": str(day + timedelta(days=k)),
+                                 "fuelType": ft, "outputUsable": v})
+            return {"data": rows}
+        raise AssertionError(url)
+    lake = lake_tmp()
+    http = FakeHttp(routes)
+    EF.START.update({"windfor": date(2026, 11, 20), "ndfd": date(2026, 11, 20), "fou": date(2026, 11, 20)})
+    n = EF.fetch(http, lake, end=date(2026, 12, 1), minutes=60)
+    iss = EF.read(lake)
+    assert n > 0 and set(iss["metric"]) >= {"wind_fc", "demand_fc", "avail_nuclear", "avail_gas", "avail_interconnect"}
+    w = iss[(iss["metric"] == "wind_fc") & (iss["issue_date"] == pd.Timestamp("2026-12-01"))]
+    assert list(w["target_date"].dt.day) == [2, 3, 4] and w["value"].eq(10100).all()   # whole later days only
+    ic = iss[(iss["metric"] == "avail_interconnect")]["value"].unique()
+    assert list(ic) == [2400.0]
+    calls = len(http.calls)
+    EF.fetch(http, lake, end=date(2026, 12, 1), minutes=60)                    # nothing new to ask
+    assert len(http.calls) - calls == 0, len(http.calls) - calls
+    idx = pd.date_range("2026-11-25", "2026-12-01")
+    f1 = EF.features(lake, idx, 1)
+    assert f1.loc["2026-12-01", "fc_wind"] == 10100                              # today's issue, for tomorrow
+    assert f1.loc["2026-12-01", "fc_avail_nuclear"] == 4030                     # h=1 from yesterday's issue (Nov 30)
+    f5 = EF.features(lake, idx, 5)
+    assert "fc_wind" not in f5 and f5.loc["2026-12-01", "fc_avail_nuclear"] == 4001
+    print("[ok] Elexon forecasts: issued wind, demand and availability kept by issue day, resumable, features by horizon")
+
+
 # ---------------------------------------------------------------- AGSI+
 def agsi_routes(req):
     _, url, params, headers = req
@@ -522,7 +571,23 @@ def check_web_pages():
     print("[ok] news web pages: headlines and dates read, articles dated from their own page, known ones skipped")
 
 
+def check_title_rows():
+    """A CSV with title lines above its column names (the UK ETS auction report) is read from the real header."""
+    import tempfile
+    from pathlib import Path
+    from ukpp.fetchers import files as F
+    t = Path(tempfile.mkdtemp()) / "uka_auctions.csv"
+    t.write_bytes(('UK Emissions Auctions,,,\r\n26-May-2021 to 03-Dec-2026,,,\r\n'
+                   'Date,Allowances,Clearing Price,Total Bidders\r\n'
+                   '02-Jun-21,"6,052,000",\xa344.75,18\r\n02-Dec-26,"2,180,500",\xa361.95,18\r\n').encode("latin-1"))
+    df = F._read_any(t)
+    assert F.guess_columns(df) == ("Date", "Clearing Price"), df.columns
+    assert F.parse_dates(df["Date"]).tolist() == [pd.Timestamp("2021-06-02"), pd.Timestamp("2026-12-02")]
+    print("[ok] title lines above the column names are skipped (UK ETS auction file)")
+
+
 if __name__ == "__main__":
+    check_title_rows()
     check_nationalgas()
     check_neso()
     check_entsoe()
@@ -530,6 +595,7 @@ if __name__ == "__main__":
     check_lccc()
     check_smart_energy()
     check_desnz_eep()
+    check_elexon_fc()
     check_agsi()
     check_agsi_gb_join()
     check_agsi_gaps()

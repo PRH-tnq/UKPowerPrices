@@ -136,9 +136,23 @@ months), unless `carbon_price_path` is set. After that, gas reverts to the
 real average of the last 10 years at the speed estimated since 2005 (SAP, with the World Bank's European gas price
 before 2018). Scenario multipliers phase in over the forward months.
 
-**Carbon.** When UK ETS (and, before May 2021, EU ETS) prices are in the lake (`inbox/manual/uka*.csv`,
-`eua*.csv`), the fuel cost in both long-term models is gas + 0.184 t/MWh x (allowance + Carbon Price Support,
-GBP 18/t). The path is held at the latest real value unless `[forecast] carbon_price_path` sets one.
+**Market weight.** When the gas path is anchored to market forwards, the forward curve is pulled towards the
+model's own long-run gas level (in logs) by a weight learned each run from the LCCC record (`forecast/market_blend.py`):
+for every CfD quarter since late 2020 whose outturn is known, the market's forward price (fixed 6 to 7 months
+ahead) and the model refitted on the months known then are compared with what the quarter averaged. The weight
+that gave the smallest average error is pulled towards 0.5 while the record is short (n / (n + 12)). On 6 Dec 2026:
+23 quarters, market error GBP 62/MWh, model error GBP 42, best fit all model, weight on the market 0.17. Most of the
+gap is 2022-23; from late 2023 the model was still slightly ahead (about 18 vs 21). Set `forecast.market_weight`
+to a number (1 = the market curve as before) to override. The evidence is at 6 to 7 months ahead, where the blend
+changes little; its main effect is on 2028-31, where the market expects lower gas than the model's long-run level.
+
+**Carbon.** When UK ETS (and, before May 2021, EU ETS) prices are in the lake (`inbox/manual/uka*.csv`, the UK
+ETS auction report with its title lines, and `eua*.csv`), the fuel cost in both long-term models is gas + 0.184
+t/MWh x (allowance + Carbon Price Support, GBP 18/t). The path is held at the latest real value unless
+`[forecast] carbon_price_path` sets one or forecasters' carbon paths are current. **UK-EU link:** the schemes link
+from 1 January 2028, so the UK allowance part of the path moves in a straight line to today's EU allowance price in
+GBP by then and stays there (`carbon_link = false` turns this off; `carbon_link_date` moves it). Carbon Price
+Support is assumed to stay.
 
 **Demand.** NESO Future Energy Scenarios table ED1 (fetched automatically): demand at the horizon = today's x the
 FES ratio for that year (median of the pathways by default; `demand_pathway`). Flat 1% a year without the table.

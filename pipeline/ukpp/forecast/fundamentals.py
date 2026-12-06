@@ -57,6 +57,8 @@ def monthly_inputs(lake, real_year: int | None = None) -> pd.DataFrame:
     out["gas"] = m.get("UK.GAS.SAP.GBPMWH")
     out["gas_hist"] = gas_history(m, out["gas"])
     out["carbon_th"] = carbon_cost(m)
+    if "EU.CARBON.EUA" in m and "FX.GBPEUR" in m:            # the EU allowance in GBP, for the UK-EU link
+        out["eua_gbp"] = m["EU.CARBON.EUA"] * m["FX.GBPEUR"]
     if real_year is not None:
         from ..outlook.basis import Deflator
         f = Deflator.from_lake(lake).to_real(np.ones(len(m)), m.index, "nominal", real_year).values
@@ -167,6 +169,7 @@ def fit(df: pd.DataFrame, history_from: str = GAS_HISTORY_FROM, level_years: int
             "gas_long_run": float(np.exp(mu_g)), "last_gas": float(df["gas"].dropna().iloc[-1]),
             "gas_history": (str(gh.index.min().date()), str(gh.index.max().date())), "gas_level_years": level_years,
             "carbon": bool(carbon), "last_carbon_th": last_c,
+            "last_eua_gbp": float(df["eua_gbp"].dropna().iloc[-1]) if "eua_gbp" in df and df["eua_gbp"].notna().any() else None,
             "resid_last": float(e.iloc[-1]), "sample": (str(d.index.min().date()), str(d.index.max().date()))}
 
 

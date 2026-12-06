@@ -63,7 +63,7 @@ def main():
     assert gh.notna().all() and np.allclose(gh, 30.0)
     forecasters()
     print("[ok] anchors: implied gas, forward-then-revert path, scenario phase-in, carbon cost, gas history splice, "
-          "forecasters' gas and carbon paths")
+          "forecasters' gas and carbon paths, UK-EU carbon link, market weight")
 
 
 def forecasters():
@@ -127,6 +127,46 @@ def forecasters():
                               columns=COLUMNS))
         gf, gn = A.gas_forward(lake, Cfg(), {"params": None}, months, pd.Series(0.5, index=months), None, as_of, 2026)
         assert gn["kind"] == "market" and abs(float(gf["central"].iloc[0]) - 100 / 100 / 0.0293071) < 1.0, gn
+    link()
+
+
+def link():
+    """UK-EU carbon link: the UK allowance moves in a straight line to the EU price (GBP) by the link date, then
+    stays there; off when carbon_link = false or no EU price is held."""
+    from ukpp.forecast import anchors as A
+
+    class Cfg:
+        def __init__(self, d=None):
+            self.d = d or {}
+
+        def get(self, *a, default=None):
+            return self.d.get(a, default)
+
+    months = pd.date_range("2027-01-01", periods=36, freq="MS")
+    s = pd.Series((58.0 + 18) * 0.184, index=months)                 # UK allowance 58 + CPS 18
+    m = {"last_eua_gbp": 72.0}
+    out, note = A.carbon_link(Cfg(), m, s, {}, pd.Timestamp("2027-01-01"))
+    assert abs(out.iloc[0] - s.iloc[0]) < 1e-9 and abs(out[pd.Timestamp("2028-01-01")] - 90 * 0.184) < 1e-9
+    assert abs(out.iloc[-1] - 90 * 0.184) < 1e-9 and 76 * 0.184 < out.iloc[6] < 90 * 0.184, out
+    assert note["uk_eu_link"]["uka_gbp_per_t_now"] == 58.0
+    off, _ = A.carbon_link(Cfg({("forecast", "carbon_link"): False}), m, s, {}, pd.Timestamp("2027-01-01"))
+    assert off.equals(s)
+    same, _ = A.carbon_link(Cfg(), {}, s, {}, pd.Timestamp("2027-01-01"))
+    assert same.equals(s)
+    market_weight()
+
+
+def market_weight():
+    """Market vs model weight: best fit shrunk towards 0.5, full market weight on a short record, blend in logs."""
+    from ukpp.forecast import market_blend as MB
+    d = pd.DataFrame({"actual": [100.0] * 24, "market": [140.0] * 24, "model": [100.0] * 24})
+    w, note = MB.weight(d)
+    assert note["best_fit"] == 0.0 and abs(w - (0.5 - 0.5 * 24 / 36)) < 0.01, note
+    assert MB.weight(d.iloc[:5])[0] == 1.0
+    f = {"central": pd.Series([80.0, 80.0]), "low": None}
+    b = MB.blend(f, 0.5, np.log(20.0))
+    assert np.allclose(b["central"], 40.0) and b["low"] is None
+    assert MB.blend(f, 1.0, np.log(20.0)) is f
 
 
 if __name__ == "__main__":

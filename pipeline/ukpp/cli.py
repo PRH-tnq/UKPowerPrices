@@ -71,7 +71,7 @@ def cmd_probe(args):
     print("Elexon Insights:")
     for name, status, detail in elexon.probe(http, lake):
         print(f"  [{status:5}] {name}: {detail[:160]}")
-    from .fetchers import agsi, desnz_eep, ecb, eia, entsoe, lccc, nationalgas, neso, smart_energy, worldbank
+    from .fetchers import agsi, desnz_eep, ecb, eia, elexon_fc, entsoe, lccc, nationalgas, neso, smart_energy, worldbank
     from .news import sources as news_sources
     for label, fn in (("EIA", lambda: eia.probe(http, cfg.get("api_keys", "eia", default=""))),
                       ("ECB FX", lambda: ecb.probe(http)),
@@ -79,6 +79,7 @@ def cmd_probe(args):
                       ("National Gas", lambda: nationalgas.probe(http, cfg)),
                       ("NESO demand", lambda: neso.probe(http)),
                       ("LCCC quarter-ahead", lambda: lccc.probe(http)),
+                      ("Elexon forecasts", lambda: elexon_fc.probe(http)),
                       ("Smart Energy forwards", lambda: smart_energy.probe(http)),
                       ("DESNZ EEP", lambda: desnz_eep.probe(http)),
                       ("ENTSO-E", lambda: entsoe.probe(http, cfg.get("api_keys", "entsoe", default=""))),
@@ -122,7 +123,7 @@ def cmd_probe(args):
 
 def cmd_fetch(args):
     cfg, lake, http = _ctx(args)
-    from .fetchers import (agsi, desnz, ecb, eia, elexon, entsoe, fes, fred, lccc, nationalgas, neso, ons, openmeteo,
+    from .fetchers import (agsi, desnz, ecb, eia, elexon, entsoe, fes, elexon_fc, fred, lccc, nationalgas, neso, ons, openmeteo,
                            openmeteo_fc, smart_energy, desnz_eep, worldbank)
     start = date.fromisoformat(args.since) if args.since else cfg.start_date
     end = date.today() - timedelta(days=1)
@@ -160,6 +161,9 @@ def cmd_fetch(args):
         ("gie_storage", registry.SOURCE_ID["GIE_AGSI"],
          lambda: agsi.fetch(http, lake, cfg.get("api_keys", "gie", default=""), start, end)),
         ("lccc_forwards", registry.SOURCE_ID["LCCC"], lambda: lccc.fetch(http, lake)),
+        ("elexon_forecasts", 1, lambda: elexon_fc.fetch(http, lake, end,
+                                                        float(getattr(args, "elexon_fc_minutes", None) or
+                                                              cfg.get("elexon", "forecast_minutes", default=elexon_fc.MINUTES)))),
         ("smart_energy", registry.SOURCE_ID["SMART_ENERGY"], lambda: smart_energy.fetch(http, lake, cfg)),
         ("desnz_eep", registry.SOURCE_ID["DESNZ_EEP"], lambda: desnz_eep.fetch(http, lake, cfg)),
     ]
@@ -520,6 +524,8 @@ def main(argv=None):
     sp.add_parser("probe").set_defaults(fn=cmd_probe)
     sp.add_parser("samples", help="save one copy of each new public source page to data/cache/samples").set_defaults(fn=cmd_samples)
     p = sp.add_parser("fetch"); p.add_argument("--only", help="comma list of job prefixes: eia,ecb,worldbank,elexon,elexon_mid,openmeteo")
+    p.add_argument("--elexon-fc-minutes", type=float, default=None,
+                   help="time budget for loading the history of Elexon's wind, demand and availability forecasts; default 10")
     p.add_argument("--eu-minutes", type=float, default=None,
                    help="time budget for European day-ahead prices from Energy-Charts (no ENTSO-E token); default 10")
     p.add_argument("--since", help="YYYY-MM-DD"); p.set_defaults(fn=cmd_fetch)
