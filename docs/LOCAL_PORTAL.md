@@ -157,3 +157,14 @@ Expect `Done: 001_core, 002_projects, 003_analytics`. Running it again prints `N
   Then once per Windows login: `ssh-add "$env:USERPROFILE\.ssh\krystal_ed25519"`.
 - **Hosted alternative:** the site can still be uploaded to Krystal instead (DEPLOY_CHECKLIST.md). Don't run both
   against the same database unless you mean to.
+
+## Daily update (Windows Task Scheduler)
+
+Double-click `install_schedule.bat` once. It registers the task "UK Power Prices daily update", which runs
+`tools\local\scheduled_update.ps1` every day at 17:30 (PC clock): the same update as the portal's **Update all data**
+button, shown in the portal as it runs. It runs as you while you are signed in; if the PC was off or asleep it runs
+as soon as possible afterwards, and it skips a day when an update started from the portal is still going.
+Starts and finishes are noted in `data\run\scheduled_update.log`.
+
+    install_schedule 16:00      change the time
+    install_schedule remove     remove the task
