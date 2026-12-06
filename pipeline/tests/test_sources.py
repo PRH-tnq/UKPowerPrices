@@ -336,12 +336,14 @@ def check_desnz_eep():
 # ---------------------------------------------------------------- Elexon system forecasts (as issued)
 def check_elexon_fc():
     from ukpp.fetchers import elexon_fc as EF
+    # issue times follow the UK clock: 14:30 UK time is 13:30 UTC in summer, 14:30 UTC in winter
+    assert EF._utc(date(2024, 6, 15), "14:30") == "2024-06-15T13:30Z" and EF._utc(date(2024, 12, 15), "14:30") == "2024-12-15T14:30Z"
     def routes(req):
         _, url, params, _ = req
         a = params["publishDateTimeFrom"]
         day = date.fromisoformat(a[:10])
         if url.endswith("/WINDFOR"):
-            if not a.endswith("22:15Z"):
+            if a[11:16] not in ("17:00", "16:00"):              # window from 17:00 UK time
                 return {"data": []}
             pub = f"{day}T22:30:00Z"
             hours = pd.date_range(pd.Timestamp(day) + pd.Timedelta(hours=21), periods=73, freq="h", tz="UTC")

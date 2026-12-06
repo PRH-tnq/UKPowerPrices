@@ -3,9 +3,9 @@
 The short-term forecast can use what the system operator expected for the coming days, but only as it was known at
 each forecast origin. So each issue is kept with its issue date (never overwritten by later revisions):
 
-    WINDFOR   NESO transmission wind forecast, hourly MW, to about 3 days ahead; the 22:30 UTC issue of each day
-              (fallback 18:30)                                          archive from 2020
-    NDFD      national demand forecast, daily MW, 2 to 14 days ahead; the 14:45 UTC issue  archive from 2023
+    WINDFOR   NESO transmission wind forecast, hourly MW, about 2 days ahead; the last issue before midnight UK
+              time (issue times move with the clocks)                   archive from 2020
+    NDFD      national demand forecast, daily MW, 2 to 14 days ahead; the 14:45 UK time issue  archive from 2023
     FOU2T14D  usable output by fuel type, daily MW, 2 to 14 days ahead; the 23:00 UTC issue archive from 2022
               -> nuclear, gas (CCGT + OCGT), interconnectors (all INT*), total
 
@@ -87,18 +87,22 @@ def parse_fou(rows: list[dict], day: date) -> pd.DataFrame:
     return pd.concat(out, ignore_index=True)
 
 
+def _utc(day: date, hhmm: str) -> str:
+    """UK local clock time on `day` as a UTC timestamp for the API (issue times follow the UK clock)."""
+    t = pd.Timestamp(f"{day} {hhmm}").tz_localize("Europe/London").tz_convert("UTC")
+    return t.strftime("%Y-%m-%dT%H:%MZ")
+
+
 def _request(http, name: str, day: date) -> list[dict]:
     if name == "windfor":
-        for hhmm in ("22:30", "18:30"):
-            a = f"{day}T{hhmm[:2]}:{int(hhmm[3:]) - 15:02d}Z"
-            b = f"{day}T{hhmm[:2]}:{int(hhmm[3:]) + 15:02d}Z"
-            rows = _data(http.get(f"{BASE}/datasets/WINDFOR", params={"publishDateTimeFrom": a, "publishDateTimeTo": b}))
-            if rows:
-                return rows
-        return []
-    if name == "ndfd":
+        # issued several times a day; the latest before midnight UK time (17:00-23:59 local covers both the
+        # winter 18:30 / 22:30 UTC and the summer 16:30 / 19:30 UTC issues; 23:30 UTC in summer is already the next
+        # UK day and is left out)
+        return _data(http.get(f"{BASE}/datasets/WINDFOR",
+                              params={"publishDateTimeFrom": _utc(day, "17:00"), "publishDateTimeTo": _utc(day, "23:59")}))
+    if name == "ndfd":                                          # 14:45 UK time
         return _data(http.get(f"{BASE}/datasets/NDFD",
-                              params={"publishDateTimeFrom": f"{day}T14:30Z", "publishDateTimeTo": f"{day}T15:00Z"}))
+                              params={"publishDateTimeFrom": _utc(day, "14:30"), "publishDateTimeTo": _utc(day, "15:00")}))
     return _data(http.get(f"{BASE}/datasets/FOU2T14D",
                           params={"publishDateTimeFrom": f"{day}T22:45Z", "publishDateTimeTo": f"{day}T23:15Z"}))
 
@@ -111,7 +115,7 @@ def fetch(http, lake, end: date | None = None, minutes: float = MINUTES, clock=t
     end = end or date.today() - timedelta(days=1)
     have = read(lake)
     st = lake.state()
-    empty = {k: set(v) for k, v in (st.get("elexon_fc_empty") or {}).items()}
+    empty = {k: set(v) for k, v in (st.get("elexon_fc_empty_v2") or {}).items()}
     metric_of = {"windfor": ["wind_fc"], "ndfd": ["demand_fc"], "fou": ["avail_total"]}
     todo = []
     for name, start in START.items():
@@ -142,7 +146,7 @@ def fetch(http, lake, end: date | None = None, minutes: float = MINUTES, clock=t
         p.parent.mkdir(parents=True, exist_ok=True)
         allr.sort_values(["metric", "issue_date", "target_date"]).to_parquet(p, index=False)
     st = lake.state()
-    st["elexon_fc_empty"] = {k: sorted(v) for k, v in empty.items()}
+    st["elexon_fc_empty_v2"] = {k: sorted(v) for k, v in empty.items()}
     lake.save_state(st)
     left = len(todo) - n_req
     log.info("Elexon forecasts: %d issue requests, %d rows added; %s", n_req, len(new),

@@ -261,6 +261,16 @@ def weather_fc(panel: pd.DataFrame, leads: pd.DataFrame, issued: pd.DataFrame, h
     return hist, live, info
 
 
+OFFICIAL_MIN_DAYS = 180
+
+
+def _thin(cal: pd.DataFrame, official: dict | None, h: int, tm: pd.Series) -> list[str]:
+    """Official forecast columns with fewer than OFFICIAL_MIN_DAYS training days at this refit (left out)."""
+    if not official or h not in official:
+        return []
+    return [c for c in official[h].columns if c in cal and int(cal.loc[tm, c].notna().sum()) < OFFICIAL_MIN_DAYS]
+
+
 def walk_forward(panel: pd.DataFrame, horizons=HORIZONS, wx: dict | None = None,
                  official: dict | None = None) -> tuple[pd.DataFrame, dict]:
     """Out-of-sample predictions for every day and horizon, plus standardised errors for the bands.
@@ -285,7 +295,8 @@ def walk_forward(panel: pd.DataFrame, horizons=HORIZONS, wx: dict | None = None,
             known = f.index <= r0 - pd.Timedelta(days=h)            # targets already observed at the refit date
             tm = pd.Series(known, index=f.index) & target.notna() & y.notna()
             keep, means = _prepare(f, tm)
-            X = pd.concat([f[keep].fillna(means), cal.fillna(cal[tm].mean())], axis=1)
+            c = cal.drop(columns=_thin(cal, official, h, tm))
+            X = pd.concat([f[keep].fillna(means), c.fillna(c[tm].mean())], axis=1)
             if tm.sum() < 300:
                 continue
             model, alpha = _fit_h(X[tm], target[tm], h)
@@ -358,6 +369,7 @@ def forecast_now(panel: pd.DataFrame, oos: pd.DataFrame, horizons=HORIZONS, wx: 
             cal = pd.concat([cal, en], axis=1)
         if official and h in official and len(official[h].columns):
             cal = pd.concat([cal, official[h]], axis=1)
+        cal = cal.drop(columns=_thin(cal, official, h, tm))
         cal = cal.fillna(cal[tm].mean())
         X = pd.concat([f[keep].fillna(means), cal], axis=1)
         model, alpha = _fit_h(X[tm], target[tm], h)
