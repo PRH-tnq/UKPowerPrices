@@ -53,20 +53,22 @@ App.register({
         const labels = [...new Set(series.flatMap((s) => s.points.map((p) => p[0])))].sort();
         const stacked = st.view === "stack" && stream !== "RES";
         const ds = series.map((s, i) => { const m = new Map(s.points);
-          let last = 0; const data = labels.map((d) => { if (m.has(d)) last = m.get(d); return last; });
+          let last = 0; const raw = labels.map((d) => { if (m.has(d)) last = m.get(d); return last; });
           const col = App.TECH_COLORS[s.tech] || App.PALETTE[i % App.PALETTE.length];
-          return { label: s.label, data, borderColor: col, backgroundColor: stacked ? col + "cc" : col, fill: stacked, pointRadius: 0, borderWidth: stacked ? 0.5 : 1.8, stepped: true }; });
+          // drawn as smooth lines (one-year centred average); tooltips and the yearly changes use the actual values
+          return { label: s.label, data: App.smoothSteps(raw, App.SMOOTH_WIN[st.freq] || 1), raw, borderColor: col,
+                   backgroundColor: stacked ? col + "cc" : col, fill: stacked, pointRadius: 0, borderWidth: stacked ? 0.5 : 1.8, ...App.smoothLine }; });
         const unit = series[0].unit;
         App.chart(chartEl, { type: "line", data: { labels, datasets: ds }, ariaLabel: "Capacity over time",
           options: { interaction: { mode: "index", intersect: false },
             scales: { x: App.timeScale(st.freq === "A" ? "year" : undefined), y: { stacked, title: { display: true, text: unit }, ticks: { callback: (v) => unit === "MW" ? fmt.mw(v) : fmt.big(v) } } },
-            plugins: { zoom: App.zoomOpts, tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${unit === "MW" ? fmt.mw(c.raw) : fmt.big(c.raw) + " " + unit}` } } } } });
+            plugins: { zoom: App.zoomOpts, tooltip: { callbacks: { label: (c) => { const v = c.dataset.raw[c.dataIndex]; return `${c.dataset.label}: ${unit === "MW" ? fmt.mw(v) : fmt.big(v) + " " + unit}`; } } } } } });
         // annual net additions
         const yearEnd = new Map();
         labels.forEach((d, idx) => yearEnd.set(d.slice(0, 4), idx));
         const years = [...yearEnd.keys()];
         const addDs = ds.map((d) => ({ label: d.label, backgroundColor: d.borderColor,
-          data: years.map((y, i) => (i === 0 ? 0 : d.data[yearEnd.get(y)] - d.data[yearEnd.get(years[i - 1])])) }));
+          data: years.map((y, i) => (i === 0 ? 0 : d.raw[yearEnd.get(y)] - d.raw[yearEnd.get(years[i - 1])])) }));
         App.chart(addEl, { type: "bar", data: { labels: years, datasets: addDs }, ariaLabel: "Net change per year",
           options: { plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${fmt.big(c.raw)} ${unit}` } } },
                      scales: { x: { stacked: true, grid: { display: false } }, y: { stacked: true, ticks: { callback: (v) => fmt.big(v) } } } } });

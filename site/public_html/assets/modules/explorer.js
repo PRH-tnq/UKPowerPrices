@@ -54,7 +54,7 @@ App.register({
         h("button", { class: "btn", type: "button", onclick: () => exportCsv() }, "Download CSV")),
       h("div", { style: { marginTop: "12px" } }, chips)),
       h("div", { class: "panel" }, chartEl, statsEl),
-      h("p", { class: "note" }, "Step series such as capacity and reserves hold their last value until the next change. ",
+      h("p", { class: "note" }, "Step series such as capacity and reserves are drawn as smooth lines (a one-year centred average); the tooltip gives the actual value. ",
         "Weekend and holiday gaps in market prices are carried forward for up to five days. Scatter compares the target with the selected series measured the chosen number of days earlier."));
     buildTf();
 
@@ -100,16 +100,22 @@ App.register({
       lastData = d;
       const units = [...new Set(d.series.map((s) => (state.transform === "level" ? s.unit : state.transform)))];
       const axisFor = (s) => (units.indexOf(state.transform === "level" ? s.unit : state.transform) === 0 ? "y" : "y2");
-      const datasets = d.series.map((s, i) => ({
+      const datasets = d.series.map((s, i) => {
+        // step series (capacity, reserves) are drawn as smooth lines: a one-year centred average; tooltips show actuals
+        const step = s.fill === "ffill" && state.transform === "level";
+        const ys = s.points.map((p) => p[1]);
+        const shown = step ? App.smoothSteps(ys, App.SMOOTH_WIN[state.freq] || 12) : ys;
+        return {
         // numeric timestamps: the decimation plugin (needed for long daily series) cannot use date strings
-        label: s.name, data: s.points.map(([x, y]) => ({ x: Date.parse(x + "T00:00:00Z"), y })), yAxisID: axisFor(s),
+        label: s.name, data: s.points.map(([x, y], j) => ({ x: Date.parse(x + "T00:00:00Z"), y: shown[j], actual: y })), yAxisID: axisFor(s),
         borderColor: App.PALETTE[state.ids.indexOf(s.id) % App.PALETTE.length], backgroundColor: App.PALETTE[state.ids.indexOf(s.id) % App.PALETTE.length],
-        borderWidth: s.points.length > 3000 ? 1 : 1.6, pointRadius: s.points.length < 60 ? 2 : 0, stepped: s.fill === "ffill" ? "before" : false,
-      }));
+        borderWidth: s.points.length > 3000 ? 1 : 1.6, pointRadius: s.points.length < 60 ? 2 : 0,
+        ...(step ? App.smoothLine : { stepped: false }),
+      }; });
       App.chart(chartEl, { type: "line", data: { datasets }, ariaLabel: "Selected series over time",
         options: { parsing: false, normalized: true, interaction: { mode: "nearest", axis: "x", intersect: false },
           plugins: { decimation: { enabled: true, algorithm: "lttb", samples: 1500 }, zoom: App.zoomOpts,
-                     tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${fmt.auto(c.parsed.y)}` } } },
+                     tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${fmt.auto(c.raw && c.raw.actual != null ? c.raw.actual : c.parsed.y)}` } } },
           scales: { x: App.timeScale(), y: { title: { display: true, text: units[0] || "" } },
                     y2: { display: units.length > 1, position: "right", grid: { display: false }, title: { display: true, text: units.slice(1).join(", ") } } } } });
       const attributions = [...new Set(d.series.map((s) => s.attribution).filter(Boolean))];

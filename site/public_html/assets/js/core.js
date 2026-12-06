@@ -140,6 +140,23 @@
   }
   function destroyCharts() { charts.forEach((c) => c.destroy()); charts.clear(); }
 
+  /** Smooth a step series (capacity, reserves) for display: a centred moving average over `win` points, the window
+   *  narrowing symmetrically at the ends so the first and last values stay exact. Tooltips show the actual values. */
+  function smoothSteps(vals, win) {
+    const k = Math.floor((win || 1) / 2), n = vals.length;
+    if (k < 1) return vals.slice();
+    return vals.map((v, i) => {
+      if (v == null) return v;
+      const r = Math.min(k, i, n - 1 - i);
+      let sum = 0, cnt = 0;
+      for (let j = i - r; j <= i + r; j++) if (vals[j] != null) { sum += vals[j]; cnt++; }
+      return cnt ? sum / cnt : v;
+    });
+  }
+  /** Points per year for a resolution code, used as the smoothing window (one year). */
+  const SMOOTH_WIN = { D: 91, W: 13, M: 12, Q: 4, A: 1 };
+  const smoothLine = { stepped: false, tension: 0.4, cubicInterpolationMode: "monotone" };
+
   /** Standard time axis options. */
   function timeScale(unit) {
     return { type: "time", time: { unit: unit || undefined, tooltipFormat: "d MMM yyyy" },
@@ -556,7 +573,7 @@
     .replace(new RegExp(String.raw`\b` + IDS + String.raw`\b`, "gi"), (m) => m[0] === m[0].toUpperCase() ? "Recent news" : "recent news")
     .replace(/\s+([,.;:)])/g, "$1").replace(/\s{2,}/g, " ").trim();
 
-  window.App = { BOOT, cleanText, h, $, debounce, fmt, api, chart, timeScale, zoomOpts, PALETTE, TECH_COLORS, cssVar, chartDefaults,
+  window.App = { BOOT, cleanText, h, $, debounce, fmt, api, chart, timeScale, smoothSteps, SMOOTH_WIN, smoothLine, zoomOpts, PALETTE, TECH_COLORS, cssVar, chartDefaults,
                  seriesPicker, seg, select, rbar, rval, drawer, loading, errorBox, empty, downloadCSV,
                  register, route, go, setParams, parseHash, icon, meta, modules, refreshButton, remindersBox, apiPost, money, snapshotButton,
                  helpFor };
