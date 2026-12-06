@@ -123,7 +123,7 @@ SOURCES = [
          publisher="International Energy Agency", url="https://www.iea.org/reports/world-energy-outlook-2026",
          licence="IEA free dataset; attribution required", attribution="Source: IEA, World Energy Outlook", access_kind="file",
          notes="World projections by scenario (CPS, STEPS, NZE) to 2050; stored as a table, not a series; report context only"),
-    dict(id=36, code="ENERGY_CHARTS", name="Energy-Charts day-ahead prices (used without an ENTSO-E token)",
+    dict(id=36, code="ENERGY_CHARTS", name="Energy-Charts (day-ahead prices without an ENTSO-E token; French nuclear output)",
          publisher="Fraunhofer ISE (data: ENTSO-E, Bundesnetzagentur | SMARD.de)", url="https://api.energy-charts.info",
          licence="CC BY 4.0", attribution="Energy-Charts.info, Fraunhofer ISE; data Bundesnetzagentur | SMARD.de (CC BY 4.0)",
          access_kind="api"),

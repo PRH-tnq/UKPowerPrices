@@ -74,8 +74,40 @@ def main():
     # fuel cost passes through at the fitted slope
     p_hi = H.simulate(m, t0, months, fuel + 10)
     assert 5 < np.nanmean(p_hi - p0) < 25
+    weather_years(hh, m)
     print(f"[ok] hourly model: curve recovered (R2 {m['r2_halfhour']:.2f}), wind lowers price with no cap "
           f"({np.nanmean(p0):.0f} -> {np.nanmean(p2):.0f}), batteries shave peaks, fuel passes through")
+
+
+def weather_years(hh, m):
+    """Reanalysis weather years: every month of every year built from recent shapes, a windier day gives more wind
+    output, a colder one more demand; one weather year per path for a whole calendar year."""
+    from ukpp.forecast import weather_years as WY
+    rng = np.random.default_rng(1)
+    days = pd.date_range("2000-01-01", hh["settlement_date"].max(), freq="D")
+    day_cf = hh.groupby("settlement_date")[["cf_wind", "cf_solar"]].mean()
+    wind = pd.Series(rng.uniform(0.2, 0.7, len(days)), index=days)
+    wind.loc[day_cf.index] = day_cf["cf_wind"].values * 1.4           # index that tracks actual output where known
+    solar = pd.Series(rng.uniform(2, 20, len(days)), index=days)
+    solar.loc[day_cf.index] = day_cf["cf_solar"].values * 60
+    wx = pd.DataFrame({"wind": wind, "solar": solar, "hdd": rng.uniform(0, 12, len(days))}, index=days)
+    prof, note = WY.build(hh, wx, start=2000)
+    years = sorted({k[0] for k in prof})
+    assert years[0] == 2000 and note["n_years"] == len(years) >= 20, note
+    assert all(len([k for k in prof if k[0] == y]) == 12 for y in years[:-1] if y < 2023), "missing months"
+    # a synthetic month with a much windier day: that day's wind output per MW is higher than the base day's
+    k = (2005, 3)
+    p, b = prof[k], prof[(p_base := prof[k]["base_year"], 3)]
+    assert np.all((p["cf_wind"] >= 0) & (p["cf_wind"] <= 1)) and len(p["cf_wind"]) == len(b["cf_wind"])
+    assert not np.allclose(p["cf_wind"], b["cf_wind"]) and np.allclose(p["cf_nuclear"], b["cf_nuclear"])
+    # one weather year per path per calendar year: a path's months in a year come from the same year
+    months = pd.date_range("2027-01-01", periods=24, freq="MS")
+    caps = pd.DataFrame({"wind": 30000.0, "solar": 15000.0, "nuclear": 6000.0}, index=months)
+    terms = H.month_terms(m, prof, months, caps, None, None, None)
+    terms = {mo: [(float(i), 0.0, 0.0, 0.0) for i in range(len(t))] for mo, t in terms.items()}   # A = year index
+    sims = H.simulate(dict(m, sd_m=0.0, resid_last=0.0), terms, months, np.zeros((200, 24)))
+    assert np.all(sims[:, :12] == sims[:, [0]]) and np.all(sims[:, 12:] == sims[:, [12]])
+    assert not np.all(sims[:, 0] == sims[:, 12])
 
 
 if __name__ == "__main__":

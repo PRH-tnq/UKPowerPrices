@@ -45,14 +45,16 @@ long_model = "auto"          # "auto": hourly residual-demand model if it backte
 gas_anchor = true            # follow gas forwards (or the gas implied by power forwards) while they are current
 forward_max_age_days = 45    # forwards older than this are ignored
 gas_history_from = "2005-01-01"   # history used for how fast gas reverts (SAP + World Bank European gas before 2018)
-gas_level_years = 10         # the long-run gas level = real average of this many recent years
+gas_level_years = 15         # the long-run gas level = real average of this many recent years (tested 6 Dec 2026)
 # carbon_price_path = { 2030 = 70, 2035 = 90 }   # UK ETS allowance, real GBP/tCO2 (default: held at the latest)
 # short_model = "boost7"             # short-term: gradient boosting to 7 days, then its average with ridge
 #                                    ("blend" = the average throughout; "ridge" = ridge alone)
+# recency_weighting = true           # short-term, up to 7 days: recent years count more (half-life 2 years)
 # official_forecasts = true          # Elexon wind, demand and availability forecasts up to 5 days ahead
 # market_weight = "auto"            # gas: weight on market forwards learned from LCCC (number 0-1 to fix it)
 # market_weight_full_months = 12     # ... applied in full this far ahead, then back to the market curve over
 # market_weight_fade_months = 12     #     the next 12 months
+# weather_years = true              # hourly long-term model: weather of 1995 on (reanalysis), one year per path
 # carbon_link = true                 # UK allowance moves to the EU price by the UK-EU ETS link date (false = off)
 # carbon_link_date = "2028-01-01"
 

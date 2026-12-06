@@ -494,6 +494,7 @@ App.register({
           h("td", { class: "num" }, r.coverage80 === null ? "–" : fmt.num(100 * r.coverage80, 0) + "%")))))));
       skillEl.appendChild(h("p", { class: "note" }, "Tested out of sample: each forecast was made with only the data available at the time, then compared with what happened. Errors are GBP/MWh (daily prices up to 90 days; monthly averages beyond). The band should contain about 80% of outcomes."));
       drawLedger();
+      drawHits();
       const dh = latest.run.data_health;
       if (dh && ((dh.missing || []).length || Object.keys(dh.stale_days || {}).length)) {
         const st = Object.entries(dh.stale_days || {}).map(([c, d]) => `${c} (${d} days old)`);
@@ -526,6 +527,47 @@ App.register({
             h("td", { class: "num" }, c ? (c.bias > 0 ? "+" : "") + fmt.num(+c.bias, 1) : "–"),
             h("td", { class: "num" }, c && c.coverage !== null ? fmt.num(100 * c.coverage, 0) + "%" : "–")); })))));
       skillEl.appendChild(h("p", { class: "note" }, "GBP/MWh in each forecast's own money. 'Model only' is the same forecast without the PESTEL adjustment: if it is consistently lower than 'published', PESTEL is adding accuracy."));
+    }
+
+    // Published forecasts against outcomes (1, 7 and 30 days ahead), and a drift check: the live error over the
+    // last 30 scored days against the error the out-of-sample test expects for the same horizon
+    function drawHits() {
+      const H = latest.hits || [];
+      if (!H.length) return;
+      skillEl.appendChild(h("h3", {}, "Published forecasts against outcomes"));
+      const exp = {};
+      (latest.skill || []).filter((r) => r.model === "short").forEach((r) => { exp[+r.horizon_days] = +r.mae; });
+      const checks = [1, 7, 30].map((hz) => {
+        const x = H.filter((r) => +r.h === hz && r.actual !== null).slice(-30);
+        if (x.length < 15 || !exp[hz]) return null;
+        const live = x.reduce((a, r) => a + Math.abs(r.p50 - r.actual), 0) / x.length;
+        const naive = x.reduce((a, r) => a + Math.abs(r.naive - r.actual), 0) / x.length;
+        return { hz, n: x.length, live, naive, ratio: live / exp[hz] };
+      }).filter(Boolean);
+      const bad = checks.filter((c) => c.ratio > 1.3);
+      if (checks.length) {
+        const txt = checks.map((c) => `${c.hz} day${c.hz > 1 ? "s" : ""} ahead: ${fmt.num(c.live, 1)} over the last ${c.n} days, against ${fmt.num(exp[c.hz], 1)} expected from testing (no-change ${fmt.num(c.naive, 1)})`).join("; ");
+        skillEl.appendChild(h("p", { class: "note" + (bad.length ? " warn" : "") },
+          (bad.length ? "Drift warning: recent forecasts have been less accurate than testing suggests. " : "Recent accuracy is in line with testing. ") + txt + ". GBP/MWh."));
+      }
+      const pick = { hz: 1 };
+      const box = h("div", { class: "chart-box", style: { height: "300px" } });
+      const draw = () => {
+        const x = H.filter((r) => +r.h === pick.hz);
+        App.chart(box, { type: "line", ariaLabel: "Published forecasts against actual prices",
+          data: { datasets: [
+            { label: "Actual", data: x.map((r) => ({ x: r.target_date, y: r.actual })), borderColor: App.cssVar("--ink") || "#222", borderWidth: 1.6, pointRadius: 0 },
+            { label: `Forecast ${pick.hz} day${pick.hz > 1 ? "s" : ""} ahead`, data: x.map((r) => ({ x: r.target_date, y: r.p50 })), borderColor: App.PALETTE[0], borderWidth: 1.6, pointRadius: 0 },
+            { label: "10-90% band", data: x.map((r) => ({ x: r.target_date, y: r.p90 })), borderColor: "transparent", backgroundColor: App.PALETTE[0] + "22", pointRadius: 0, fill: "+1" },
+            { label: "_low", data: x.map((r) => ({ x: r.target_date, y: r.p10 })), borderColor: "transparent", pointRadius: 0, fill: false }] },
+          options: { interaction: { mode: "index", intersect: false }, scales: { x: App.timeScale(), y: { title: { display: true, text: "GBP/MWh" } } },
+            plugins: { legend: { labels: { filter: (i) => !String(i.text).startsWith("_") } },
+                       tooltip: { filter: (i) => !String(i.dataset.label).startsWith("_"), callbacks: { label: (c) => `${c.dataset.label}: ${fmt.num(c.parsed.y, 1)}` } } } } });
+      };
+      skillEl.appendChild(h("div", { class: "field" }, App.seg([[1, "1 day ahead"], [7, "7 days"], [30, "30 days"]], pick.hz, (v) => { pick.hz = +v; draw(); })));
+      skillEl.appendChild(box);
+      draw();
+      skillEl.appendChild(h("p", { class: "note" }, "Each point is the forecast this system published that many days before the date, beside the price that day, in the forecast's own money. Prices are dated by delivery day."));
     }
 
     async function drawNews() {

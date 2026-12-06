@@ -133,8 +133,10 @@ April and October; the pages remind you) - age-weighted like the
 Synthesis page (half weight at 6 months, none after 12). Their Low / High cases replace the x0.7 / x1.5 gas
 scenarios when they set the path. Carbon follows their carbon paths in the same way (from today's price, over 12
 months), unless `carbon_price_path` is set. After that, gas reverts to the
-real average of the last 10 years at the speed estimated since 2005 (SAP, with the World Bank's European gas price
-before 2018). Scenario multipliers phase in over the forward months.
+real average of the last 15 years at the speed estimated since 2005 (SAP, with the World Bank's European gas price
+before 2018). 15 years was chosen by test (6 Dec 2026): it forecast gas 2-5 years ahead slightly better than 10
+years, medians or all history, and leaving out the 2021-23 crisis made forecasts slightly worse. Scenario multipliers
+phase in over the forward months.
 
 **Market weight.** When the gas path is anchored to market forwards, the forward curve is pulled towards the
 model's own long-run gas level (in logs) by a weight learned each run from the LCCC record (`forecast/market_blend.py`):

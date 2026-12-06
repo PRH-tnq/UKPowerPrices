@@ -95,13 +95,20 @@ class Ridge:
     def __init__(self, alpha):
         self.alpha = alpha
 
-    def fit(self, X: np.ndarray, y: np.ndarray):
-        self.mu, self.sd = X.mean(0), X.std(0)
+    def fit(self, X: np.ndarray, y: np.ndarray, w: np.ndarray | None = None):
+        """Ridge on standardised columns; with weights `w`, weighted means and weighted least squares (weights
+        scaled to average 1, so alpha keeps its meaning)."""
+        if w is None:
+            w = np.ones(len(y))
+        w = w * len(w) / w.sum()
+        self.mu = np.average(X, axis=0, weights=w)
+        self.sd = np.sqrt(np.average((X - self.mu) ** 2, axis=0, weights=w))
         self.sd[self.sd == 0] = 1
         Z = (X - self.mu) / self.sd
-        self.ym = y.mean()
-        A = Z.T @ Z + self.alpha * np.eye(Z.shape[1])
-        self.b = np.linalg.solve(A, Z.T @ (y - self.ym))
+        self.ym = np.average(y, weights=w)
+        Zw = Z * w[:, None]
+        A = Zw.T @ Z + self.alpha * np.eye(Z.shape[1])
+        self.b = np.linalg.solve(A, Zw.T @ (y - self.ym))
         return self
 
     def predict(self, X: np.ndarray) -> np.ndarray:
@@ -135,14 +142,29 @@ SHORT_MODEL = "boost7"
 _GB_WARNED = False
 
 
+def _one_thread():
+    """Gradient boosting on one processor core. On data this size (a few thousand rows) spreading each fit across
+    all cores costs far more in coordination than it saves: measured 6 Dec 2026, one fit took about 1 s on one core
+    and up to 60 s across cores when another process was busy, which made forecast runs take over half an hour."""
+    try:
+        from threadpoolctl import threadpool_limits
+        return threadpool_limits(limits=1, user_api="openmp")
+    except Exception:                                  # threadpoolctl comes with scikit-learn; harmless if absent
+        import contextlib
+        return contextlib.nullcontext()
+
+
 class _GB:
-    def __init__(self, X: np.ndarray, y: np.ndarray):
+    def __init__(self, X: np.ndarray, y: np.ndarray, w: np.ndarray | None = None):
         from sklearn.ensemble import HistGradientBoostingRegressor
-        self.m = HistGradientBoostingRegressor(max_iter=300, learning_rate=0.05, max_leaf_nodes=15, min_samples_leaf=40,
-                                               l2_regularization=1.0, loss="absolute_error", random_state=0).fit(X, y)
+        with _one_thread():
+            self.m = HistGradientBoostingRegressor(max_iter=300, learning_rate=0.05, max_leaf_nodes=15,
+                                                   min_samples_leaf=40, l2_regularization=1.0, loss="absolute_error",
+                                                   random_state=0).fit(X, y, sample_weight=w)
 
     def predict(self, X: np.ndarray) -> np.ndarray:
-        return self.m.predict(X)
+        with _one_thread():
+            return self.m.predict(X)
 
 
 class _Avg:
@@ -153,13 +175,32 @@ class _Avg:
         return 0.5 * self.a.predict(X) + 0.5 * self.b.predict(X)
 
 
+# Recency weighting. Tested 6 Dec 2026 (walk-forward, origins from Jul 2023, model "boost7" with Elexon forecasts):
+# training rows weighted to halve every 1, 2 or 4 years back from the newest. A 2-year half-life lowered MAE at 1,
+# 2, 3 and 7 days by 1.8, 0.3, 2.2 and 0.7% but raised it at 14 and 30 days by 2.6 and 6.1% (the longer horizons
+# need the older years' range of outcomes). So it is used up to 7 days. The half-life was chosen on the same period
+# it was scored on, so the true gain may be a little smaller.
+RECENCY_HALFLIFE_DAYS: float | None = 730.0
+RECENCY_MAX_H = 7
+
+
+def _weights(index: pd.DatetimeIndex, h: int = 0) -> np.ndarray | None:
+    """Training weights that halve every RECENCY_HALFLIFE_DAYS back from the newest row, for horizons up to
+    RECENCY_MAX_H (None = equal weights)."""
+    if not RECENCY_HALFLIFE_DAYS or h > RECENCY_MAX_H:
+        return None
+    age = (index.max() - index).days.values.astype(float)
+    return 0.5 ** (age / RECENCY_HALFLIFE_DAYS)
+
+
 def _fit_h(X: pd.DataFrame, y: pd.Series, h: int = 0):
     global _GB_WARNED
-    ridge, alpha = _fit_ridge(X, y)
+    w = _weights(X.index, h)
+    ridge, alpha = _fit_ridge(X, y, w)
     if SHORT_MODEL not in ("blend", "boost7"):
         return ridge, alpha
     try:
-        gb = _GB(X.values, y.values)
+        gb = _GB(X.values, y.values, w)
         if SHORT_MODEL == "boost7" and h <= BOOST_ALONE_MAX_H:
             return gb, alpha
         return _Avg(ridge, gb), alpha
@@ -171,18 +212,18 @@ def _fit_h(X: pd.DataFrame, y: pd.Series, h: int = 0):
         return ridge, alpha
 
 
-def _fit_ridge(X: pd.DataFrame, y: pd.Series):
+def _fit_ridge(X: pd.DataFrame, y: pd.Series, w: np.ndarray | None = None):
     """Ridge with alpha chosen on the last 20% of the training rows."""
     n = len(X)
     cut = int(n * 0.8)
     best, best_mae = ALPHAS[2], np.inf
     if n > 300:
         for a in ALPHAS:
-            m = Ridge(a).fit(X.values[:cut], y.values[:cut])
+            m = Ridge(a).fit(X.values[:cut], y.values[:cut], None if w is None else w[:cut])
             mae = np.mean(np.abs(m.predict(X.values[cut:]) - y.values[cut:]))
             if mae < best_mae:
                 best, best_mae = a, mae
-    return Ridge(best).fit(X.values, y.values), best
+    return Ridge(best).fit(X.values, y.values, w), best
 
 
 # Tomorrow's European day-ahead prices. Each is set in the auction around 12:00 CET the day before delivery, so at an
@@ -266,6 +307,41 @@ OFFICIAL_MIN_DAYS = 180
 # "boost7"): MAE lower by 8.5% at 1 day, 9.7% at 2, 3.0% at 3, 0.8% at 5; no change at 7; 1.9% higher at 10 and 14.
 # So used up to 5 days ahead (`forecast.official_forecasts = false` turns them off).
 OFFICIAL_MAX_H = 5
+# NESO's generating plant surplus (margin) forecast, 2-14 days ahead (elexon_fc "margin_fc"). Tested 6 Dec 2026 (same
+# test, on top of the above): MAE lower by 3.9, 4.3 and 4.1% at 3, 5 and 7 days; higher by 0.5 and 2.6% at 1 and 2
+# days and 3.9% at 14. So used from 3 to 7 days ahead.
+MARGIN_MIN_H, MARGIN_MAX_H = 3, 7
+
+
+def official_columns(h: int, columns) -> list[str]:
+    """Which Elexon forecast columns the model uses at horizon h."""
+    out = []
+    for c in columns:
+        if c.startswith("fc_margin"):
+            if MARGIN_MIN_H <= h <= MARGIN_MAX_H:
+                out.append(c)
+        elif h <= OFFICIAL_MAX_H:
+            out.append(c)
+    return out
+
+
+# French nuclear output (fetchers/ec_generation.py), against its own last 30 days, last week and last year. Tested
+# 6 Dec 2026 (same test): MAE lower at every horizon, by 0.5, 0.4, 1.1, 0.8, 0.6% at 1, 2, 3, 5, 7 days and about
+# 0.1% at 14 and 30. Norwegian gas supply (Langeled and beach flows, nationalgas.py) was tested the same way and left
+# out: -0.5 to +1.4% up to a week and 3.3% worse at 30 days.
+EXTRA_DRIVERS = {"EU.GEN.NUCLEAR.FR": "fr_nuclear"}
+
+
+def extra(panel: pd.DataFrame) -> pd.DataFrame:
+    out = pd.DataFrame(index=panel.index)
+    for code, name in EXTRA_DRIVERS.items():
+        if code not in panel or panel[code].notna().sum() < 365:
+            continue
+        s = panel[code].ffill(limit=7)
+        out[f"{name}_dev30"] = s - s.rolling(30, min_periods=15).mean().shift(1)
+        out[f"{name}_chg7"] = s - s.shift(7)
+        out[f"{name}_yoy"] = s - s.shift(364)
+    return out
 
 
 def _thin(cal: pd.DataFrame, official: dict | None, h: int, tm: pd.Series) -> list[str]:
@@ -276,7 +352,7 @@ def _thin(cal: pd.DataFrame, official: dict | None, h: int, tm: pd.Series) -> li
 
 
 def walk_forward(panel: pd.DataFrame, horizons=HORIZONS, wx: dict | None = None,
-                 official: dict | None = None) -> tuple[pd.DataFrame, dict]:
+                 official: dict | None = None, eval_from: pd.Timestamp | None = None) -> tuple[pd.DataFrame, dict]:
     """Out-of-sample predictions for every day and horizon, plus standardised errors for the bands.
     `wx` = weather_fc()'s hist: forecast weather for the target day, as known at each origin."""
     f = features(panel)
@@ -294,8 +370,13 @@ def walk_forward(panel: pd.DataFrame, horizons=HORIZONS, wx: dict | None = None,
             cal = pd.concat([cal, eu_next(panel)], axis=1)
         if official and h in official and len(official[h].columns):
             cal = pd.concat([cal, official[h]], axis=1)
+        ex = extra(panel)
+        if len(ex.columns):
+            cal = pd.concat([cal, ex], axis=1)
         for i, r0 in enumerate(refits):
             r1 = refits[i + 1] if i + 1 < len(refits) else valid_days.max() + pd.Timedelta(days=1)
+            if eval_from is not None and r1 <= eval_from:          # tests only: skip windows before the period scored
+                continue
             known = f.index <= r0 - pd.Timedelta(days=h)            # targets already observed at the refit date
             tm = pd.Series(known, index=f.index) & target.notna() & y.notna()
             keep, means = _prepare(f, tm)
@@ -373,6 +454,9 @@ def forecast_now(panel: pd.DataFrame, oos: pd.DataFrame, horizons=HORIZONS, wx: 
             cal = pd.concat([cal, en], axis=1)
         if official and h in official and len(official[h].columns):
             cal = pd.concat([cal, official[h]], axis=1)
+        ex = extra(panel)
+        if len(ex.columns):
+            cal = pd.concat([cal, ex], axis=1)
         cal = cal.drop(columns=_thin(cal, official, h, tm))
         cal = cal.fillna(cal[tm].mean())
         X = pd.concat([f[keep].fillna(means), cal], axis=1)

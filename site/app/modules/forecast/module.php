@@ -38,6 +38,11 @@ return [
                                           MIN(as_of) first_as_of, MAX(as_of) last_as_of
                                    FROM forecast_ledger GROUP BY scenario, bucket, bucket_order ORDER BY bucket_order, scenario');
             } catch (\Throwable $e) { $ledger = []; }
+            // published 1, 7 and 30-day forecasts against outcomes, last 400 days (one row per run and horizon)
+            try {
+                $hits = Db::all('SELECT h, as_of, target_date, p10, p50, p90, actual, naive FROM forecast_hit
+                                 WHERE target_date >= DATE_SUB(CURDATE(), INTERVAL 400 DAY) ORDER BY h, target_date');
+            } catch (\Throwable $e) { $hits = []; }
             return ['run' => ['id' => (int)$run['id'], 'started_at' => $run['started_at'], 'summary' => $run['summary'],
                               'as_of' => $p['as_of'] ?? null, 'demand_growth' => $p['demand_growth'] ?? null,
                               'blend_days' => $p['blend_days'] ?? null, 'fundamentals' => $p['fundamentals'] ?? null,
@@ -49,7 +54,8 @@ return [
                               'long_model' => $p['long_model'] ?? 'monthly', 'hourly' => $p['hourly'] ?? null,
                               'gas_anchor' => $p['gas_anchor'] ?? null, 'carbon' => $p['carbon'] ?? null,
                               'demand' => $p['demand'] ?? null, 'weather_forecast' => $p['weather_forecast'] ?? null],
-                    'range' => $range, 'skill' => $skill, 'runs' => $runs, 'scenarios' => $scenarios, 'ledger' => $ledger];
+                    'range' => $range, 'skill' => $skill, 'runs' => $runs, 'scenarios' => $scenarios, 'ledger' => $ledger,
+                    'hits' => $hits];
         },
 
         // ONS CPI by month and the money year of the model, for the real / nominal switch (App.money).

@@ -46,7 +46,12 @@ def main():
     assert (r2["mae"] < 1e-9).all(), r2
     s = LG.summary(pd.concat([r.reset_index(), r2], ignore_index=True))
     assert set(s["scenario"]) == {"central", "model_only"} and (s["n"] > 0).all()
-    print("[ok] forecast ledger: errors, bias, coverage, no-change benchmark, real terms, pooling")
+    # hits: the central forecast 1, 7 and 30 days ahead beside the actual and the no-change forecast
+    hit = LG.hits_run(fp, actual, as_of, 1, flat).set_index("h")
+    assert list(hit.index) == [1, 7, 30] and np.allclose(hit["p50"], hit["actual"])
+    assert hit.loc[7, "target_date"] == (as_of + pd.Timedelta(days=7)).date() and np.allclose(hit["naive"], actual[as_of])
+    assert list(LG.hits_run(fp, actual, pd.Timestamp("2025-12-30"), 1, flat)["h"]) == [1]   # 7 and 30 not yet known
+    print("[ok] forecast ledger: errors, bias, coverage, no-change benchmark, real terms, pooling, hits")
 
 
 if __name__ == "__main__":

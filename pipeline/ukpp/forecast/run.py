@@ -93,13 +93,23 @@ def run(cfg, lake, end: date | None = None, demand_growth: float | None = None) 
     # ---- short-term (with weather forecasts for the target day, up to 7 days ahead, when archived ones exist)
     from ..fetchers import openmeteo_fc as WF
     S.SHORT_MODEL = str(cfg.get("forecast", "short_model", default="boost7")).lower()
+    if not cfg.get("forecast", "recency_weighting", default=True):
+        S.RECENCY_HALFLIFE_DAYS = None
     wx_hist, wx_live, wx_info = S.weather_fc(panel, WF.read_leads(lake), WF.read_issued(lake))
-    # Elexon system forecasts as issued (wind, demand, availability), up to OFFICIAL_MAX_H days ahead
+    # Elexon system forecasts as issued: wind, demand and availability up to OFFICIAL_MAX_H days ahead, NESO's margin
+    # forecast from MARGIN_MIN_H to MARGIN_MAX_H (short.official_columns)
     official = None
     if cfg.get("forecast", "official_forecasts", default=True):
         from ..fetchers import elexon_fc as EFC
-        official = {h: EFC.features(lake, panel.index, h) for h in S.HORIZONS if h <= S.OFFICIAL_MAX_H}
-        official = {h: v for h, v in official.items() if len(v.columns)} or None
+        official = {}
+        for hz in S.HORIZONS:                  # not `h`: that name holds the forecast's days ahead (above)
+            if hz > max(S.OFFICIAL_MAX_H, S.MARGIN_MAX_H):
+                continue
+            v = EFC.features(lake, panel.index, hz)
+            v = v[S.official_columns(hz, v.columns)]
+            if len(v.columns):
+                official[hz] = v
+        official = official or None
     oos, _ = S.walk_forward(panel, wx=wx_hist, official=official)
     sk_short = S.skill_table(oos)
     now = S.forecast_now(panel, oos, wx=wx_hist, wx_live=wx_live, official=official)
@@ -161,8 +171,17 @@ def run(cfg, lake, end: date | None = None, demand_growth: float | None = None) 
         if hh is None:
             hourly_note = {"used": False, "note": "no half-hourly history yet (run `ukpp backfill-hh` once)"}
         else:
-            hm, prof = H.fit(hh), H.profiles(hh)
-            bt_h = H.backtest(hh, mdf)
+            hm = H.fit(hh)
+            # weather years: 1995 on from reanalysis on recent half-hourly shapes (forecast/weather_years.py), or the
+            # last three actual years alone when `forecast.weather_years = false` or the weather series are missing
+            wx_years, wy_note = None, {"source": "half-hourly history only (last 3 years)"}
+            if cfg.get("forecast", "weather_years", default=True):
+                from . import weather_years as WY
+                wx_years = WY.daily_weather(lake)
+                prof, wy_note = WY.build(hh, wx_years)
+            else:
+                prof = H.profiles(hh)
+            bt_h = H.backtest(hh, mdf, wx=wx_years)
             better = (len(bt_h) and all(h_ in bt_h.index for h_ in (12, 24))
                       and bt_h.loc[[12, 24], "mae_hourly"].mean() <= bt_h.loc[[12, 24], "mae_monthly"].mean())
             long_model = "hourly" if (choice == "hourly" or better) else "monthly"
@@ -175,7 +194,7 @@ def run(cfg, lake, end: date | None = None, demand_growth: float | None = None) 
                         for y in {k[0] for k in prof}}
             # DESNZ's own count where it exists (DUKES 5.16; REPD lags), on the same basis as the calibrated path
             bat_then.update({y: v / 1000 for y, v in PB.official_battery_by_year(lake).items() if y in bat_then})
-            hourly_note = {"used": long_model == "hourly", "choice": choice, "r2_halfhour": round(hm["r2_halfhour"], 3),
+            hourly_note = {"used": long_model == "hourly", "choice": choice, "weather_years": wy_note, "r2_halfhour": round(hm["r2_halfhour"], 3),
                            "r2_month": round(hm["r2_month"], 3), "n_halfhours": hm["n"], "sample": hm["sample"],
                            "carbon": hm["carbon"], "curve": H.curve(hm).to_dict("records"),
                            "band_scale": round(bt_h.attrs.get("band_scale", 1.0), 3) if len(bt_h) else None,

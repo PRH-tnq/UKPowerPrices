@@ -182,7 +182,7 @@ def month_terms(model: dict, prof: dict, months: pd.DatetimeIndex, caps: pd.Data
     """{month: [(A, B) per weather year]} for future months (caps in MW)."""
     out = {}
     for m in months:
-        cands = [k for k in prof if k[1] == m.month]
+        cands = sorted(k for k in prof if k[1] == m.month)          # by weather year, so simulate can keep one
         terms = []
         for k in cands:
             p = prof[k]
@@ -190,7 +190,9 @@ def month_terms(model: dict, prof: dict, months: pd.DatetimeIndex, caps: pd.Data
             R = (p["demand"] * di - p["cf_wind"] * caps.at[m, "wind"] / 1000 - p["cf_solar"] * caps.at[m, "solar"] / 1000
                  - p["cf_nuclear"] * caps.at[m, "nuclear"] / 1000)
             if battery_gw is not None:
-                extra = float(battery_gw.get(m, 0.0)) - float((battery_then or {}).get(k[0], 0.0))
+                # batteries already in the shapes: those of the year the half-hours come from (a reanalysis weather
+                # year uses a recent year's half-hours, weather_years.build)
+                extra = float(battery_gw.get(m, 0.0)) - float((battery_then or {}).get(p.get("base_year", k[0]), 0.0))
                 R = shift_storage(R, p["day"], max(extra, 0.0))
             Phi = basis(R)
             dem = p["demand"] * di
@@ -208,12 +210,17 @@ def simulate(model: dict, terms: dict, months: pd.DatetimeIndex, fuel: np.ndarra
     n, T = fuel.shape
     price = np.full((n, T), np.nan)
     e = np.full(n, model["resid_last"])
+    # each path keeps one weather year for a whole calendar year (terms are listed by weather year), so a still or
+    # cold year moves all of its months together; before 6 Dec 2026 each month drew its own year
+    u = {}
     for t, m in enumerate(months):
         e = model["phi_m"] * e + rng.normal(0, model["sd_m"], n)
         tm = terms.get(m) or []
         if not tm:
             continue
-        pick = rng.integers(0, len(tm), n)
+        if m.year not in u:
+            u[m.year] = rng.random(n)
+        pick = np.minimum((u[m.year] * len(tm)).astype(int), len(tm) - 1)
         A = np.array([tm[i][0] for i in pick])
         B = np.array([tm[i][1] for i in pick])
         price[:, t] = A + B * fuel[:, t] + e
@@ -232,7 +239,8 @@ def surplus_share(terms: dict) -> pd.Series:
 
 
 # ------------------------------------------------------------------------------------------------ backtest
-def backtest(hh: pd.DataFrame, mdf: pd.DataFrame, horizons=(3, 6, 12, 24), start: str = "2021-01-01") -> pd.DataFrame:
+def backtest(hh: pd.DataFrame, mdf: pd.DataFrame, horizons=(3, 6, 12, 24), start: str = "2021-01-01",
+             wx: pd.DataFrame | None = None) -> pd.DataFrame:
     """Rolling-origin test against the monthly regression on the same origins (same gas model and information)."""
     rows = []
     act = mdf["price"].dropna()
@@ -246,7 +254,11 @@ def backtest(hh: pd.DataFrame, mdf: pd.DataFrame, horizons=(3, 6, 12, 24), start
             mm = F.fit(mdf[mdf.index < T0])
         except Exception:
             continue
-        prof = profiles(past)
+        if wx is not None and len(wx):                 # weather years from reanalysis known at the origin
+            from .weather_years import build
+            prof, _ = build(past, wx[wx.index < T0], until=T0)
+        else:
+            prof = profiles(past)
         months = pd.date_range(T0, periods=max(horizons), freq="MS")
         last = mdf[mdf.index < T0].iloc[-1]
         caps = pd.DataFrame({"wind": last["wind_cap"], "solar": last["solar_cap"], "nuclear": last["nuclear_cap"]}, index=months)

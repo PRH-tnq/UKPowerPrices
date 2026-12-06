@@ -339,6 +339,13 @@ def _sync_ledger(sink, lake, full: bool) -> dict:
         cols = ["run_id", "as_of", "scenario", "bucket", "bucket_order", "n", "mae", "bias", "coverage", "mae_naive"]
         d = d.assign(as_of=pd.to_datetime(d["as_of"]).dt.date)
         out["forecast_ledger"] = sink.upsert("forecast_ledger", cols, _rows(d, cols), ["run_id", "scenario", "bucket"])
+    hp = lake.root / "ledger" / "forecast_hit.parquet"
+    if hp.exists():
+        hd = pd.read_parquet(hp)
+        if len(hd):
+            hcols = ["run_id", "as_of", "h", "target_date", "p10", "p50", "p90", "actual", "naive"]
+            hd = hd.assign(as_of=pd.to_datetime(hd["as_of"]).dt.date, target_date=pd.to_datetime(hd["target_date"]).dt.date)
+            out["forecast_hit"] = sink.upsert("forecast_hit", hcols, _rows(hd, hcols), ["run_id", "h"])
     st = lake.state()
     st["ledger_pending"] = False
     lake.save_state(st)

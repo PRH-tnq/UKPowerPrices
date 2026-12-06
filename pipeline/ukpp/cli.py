@@ -71,7 +71,7 @@ def cmd_probe(args):
     print("Elexon Insights:")
     for name, status, detail in elexon.probe(http, lake):
         print(f"  [{status:5}] {name}: {detail[:160]}")
-    from .fetchers import agsi, desnz_eep, ecb, eia, elexon_fc, entsoe, lccc, nationalgas, neso, smart_energy, worldbank
+    from .fetchers import agsi, desnz_eep, ec_generation, ecb, eia, elexon_fc, entsoe, lccc, nationalgas, neso, smart_energy, worldbank
     from .news import sources as news_sources
     for label, fn in (("EIA", lambda: eia.probe(http, cfg.get("api_keys", "eia", default=""))),
                       ("ECB FX", lambda: ecb.probe(http)),
@@ -80,6 +80,7 @@ def cmd_probe(args):
                       ("NESO demand", lambda: neso.probe(http)),
                       ("LCCC quarter-ahead", lambda: lccc.probe(http)),
                       ("Elexon forecasts", lambda: elexon_fc.probe(http)),
+                      ("France nuclear (Energy-Charts)", lambda: ec_generation.probe(http)),
                       ("Smart Energy forwards", lambda: smart_energy.probe(http)),
                       ("DESNZ EEP", lambda: desnz_eep.probe(http)),
                       ("ENTSO-E", lambda: entsoe.probe(http, cfg.get("api_keys", "entsoe", default=""))),
@@ -124,7 +125,7 @@ def cmd_probe(args):
 def cmd_fetch(args):
     cfg, lake, http = _ctx(args)
     from .fetchers import (agsi, desnz, ecb, eia, elexon, entsoe, fes, elexon_fc, fred, lccc, nationalgas, neso, ons, openmeteo,
-                           openmeteo_fc, smart_energy, desnz_eep, worldbank)
+                           openmeteo_fc, smart_energy, desnz_eep, worldbank, ec_generation)
     start = date.fromisoformat(args.since) if args.since else cfg.start_date
     end = date.today() - timedelta(days=1)
     pstart = max(start, cfg.uk_power_start)
@@ -164,6 +165,8 @@ def cmd_fetch(args):
         ("elexon_forecasts", 1, lambda: elexon_fc.fetch(http, lake, end,
                                                         float(getattr(args, "elexon_fc_minutes", None) or
                                                               cfg.get("elexon", "forecast_minutes", default=elexon_fc.MINUTES)))),
+        ("energy_charts_generation", registry.SOURCE_ID["ENERGY_CHARTS"],
+         lambda: ec_generation.fetch(http, lake, end, float(cfg.get("energy_charts", "minutes", default=ec_generation.MINUTES)))),
         ("smart_energy", registry.SOURCE_ID["SMART_ENERGY"], lambda: smart_energy.fetch(http, lake, cfg)),
         ("desnz_eep", registry.SOURCE_ID["DESNZ_EEP"], lambda: desnz_eep.fetch(http, lake, cfg)),
     ]

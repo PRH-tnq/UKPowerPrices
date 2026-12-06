@@ -17,6 +17,8 @@ Series:
     UK.GAS.STORAGE.OUT    gas entering the NTS from storage (GWh/d)
     UK.GAS.STORAGE.IN     gas leaving the NTS into storage (GWh/d)
     UK.GAS.IC.IN / IC.OUT interconnector entry (imports) / exit (exports) (GWh/d)
+    UK.GAS.SUPPLY.LANGELED  Norwegian gas through Langeled into Easington (GWh/d)
+    UK.GAS.SUPPLY.BEACH   North Sea beach supply including Norway (GWh/d, from mcm at a typical calorific value)
 """
 from __future__ import annotations
 
@@ -58,6 +60,12 @@ WANTED = {
                      [r"^Allocations,\s*Energy,\s*Interconnector Entry Total,?\s*D\+2$"], "kwh_to_gwh"),
     "UK.GAS.IC.OUT": ("GB gas interconnector exports", "GWh/d", "gas_flow",
                       [r"^Allocations,\s*Energy,\s*Interconnector Exit Total,?\s*D\+2$"], "kwh_to_gwh"),
+    # Norwegian supply: Langeled (Nyhamna -> Easington) carries only Norwegian gas; "beach including Norway" is all
+    # North Sea pipeline supply. Outages at Norwegian fields and processing plants show in both the next day.
+    "UK.GAS.SUPPLY.LANGELED": ("GB gas entry from Norway via Langeled (Easington)", "GWh/d", "gas_flow",
+                               [r"^System Entry Energy,\s*Easington-Langeled,\s*D\+1$"], "kwh_to_gwh"),
+    "UK.GAS.SUPPLY.BEACH": ("GB gas beach supply including Norway", "GWh/d", "gas_flow",
+                            [r"^Beach Including Norway\s*-\s*Daily Flow$"], "mcm_to_gwh"),
 }
 # The REST API keeps about five years (data from early 2021 in Dec 2026); older SAP comes from the ONS file.
 HISTORY_START = date(2019, 1, 1)

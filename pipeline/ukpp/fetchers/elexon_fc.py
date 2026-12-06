@@ -8,11 +8,13 @@ each forecast origin. So each issue is kept with its issue date (never overwritt
     NDFD      national demand forecast, daily MW, 2 to 14 days ahead; the 14:45 UK time issue  archive from 2023
     FOU2T14D  usable output by fuel type, daily MW, 2 to 14 days ahead; the 23:00 UTC issue archive from 2022
               -> nuclear, gas (CCGT + OCGT), interconnectors (all INT*), total
+    OCNMFD    NESO generating plant surplus (margin over demand), daily MW, 2 to 14 days ahead; issued hourly, the
+              last issue before midnight UK time                         archive from 2021
 
 Stored in data/lake/elexon_fc/issues.parquet: issue_date (UTC day of the issue), target_date, metric, value (MW,
 daily mean for wind). One request per dataset per issue day; the history loads newest first within a time budget per
 run (default 10 minutes) and carries on next run, so the first full load spreads over a few updates (about 4,500
-requests). Days Elexon has nothing for are remembered and not asked again.
+requests, plus about 2,100 for the margin). Days Elexon has nothing for are remembered and not asked again.
 """
 from __future__ import annotations
 
@@ -25,7 +27,7 @@ import pandas as pd
 from ..runlog import log
 from .elexon import BASE, _data
 
-START = {"windfor": date(2020, 1, 1), "ndfd": date(2023, 1, 1), "fou": date(2022, 1, 1)}
+START = {"windfor": date(2020, 1, 1), "ndfd": date(2023, 1, 1), "fou": date(2022, 1, 1), "margin": date(2021, 1, 1)}
 MINUTES = 10.0
 COLUMNS = ["issue_date", "target_date", "metric", "value"]
 
@@ -87,6 +89,16 @@ def parse_fou(rows: list[dict], day: date) -> pd.DataFrame:
     return pd.concat(out, ignore_index=True)
 
 
+def parse_margin(rows: list[dict], day: date) -> pd.DataFrame:
+    if not rows:
+        return pd.DataFrame(columns=COLUMNS)
+    d = pd.DataFrame(rows)
+    d["publishTime"] = pd.to_datetime(d["publishTime"], utc=True)
+    d = d[d["publishTime"] == d["publishTime"].max()]
+    return pd.DataFrame({"issue_date": pd.Timestamp(day), "target_date": pd.to_datetime(d["forecastDate"]).values,
+                         "metric": "margin_fc", "value": pd.to_numeric(d["surplus"], errors="coerce").values})
+
+
 def _utc(day: date, hhmm: str) -> str:
     """UK local clock time on `day` as a UTC timestamp for the API (issue times follow the UK clock)."""
     t = pd.Timestamp(f"{day} {hhmm}").tz_localize("Europe/London").tz_convert("UTC")
@@ -103,11 +115,14 @@ def _request(http, name: str, day: date) -> list[dict]:
     if name == "ndfd":                                          # 14:45 UK time
         return _data(http.get(f"{BASE}/datasets/NDFD",
                               params={"publishDateTimeFrom": _utc(day, "14:30"), "publishDateTimeTo": _utc(day, "15:00")}))
+    if name == "margin":                                        # hourly issues; the last before midnight UK time
+        return _data(http.get(f"{BASE}/datasets/OCNMFD",
+                              params={"publishDateTimeFrom": _utc(day, "22:00"), "publishDateTimeTo": _utc(day, "23:59")}))
     return _data(http.get(f"{BASE}/datasets/FOU2T14D",
                           params={"publishDateTimeFrom": f"{day}T22:45Z", "publishDateTimeTo": f"{day}T23:15Z"}))
 
 
-PARSE = {"windfor": parse_windfor, "ndfd": parse_ndfd, "fou": parse_fou}
+PARSE = {"windfor": parse_windfor, "ndfd": parse_ndfd, "fou": parse_fou, "margin": parse_margin}
 
 
 def fetch(http, lake, end: date | None = None, minutes: float = MINUTES, clock=time.monotonic) -> int:
@@ -116,7 +131,7 @@ def fetch(http, lake, end: date | None = None, minutes: float = MINUTES, clock=t
     have = read(lake)
     st = lake.state()
     empty = {k: set(v) for k, v in (st.get("elexon_fc_empty_v2") or {}).items()}
-    metric_of = {"windfor": ["wind_fc"], "ndfd": ["demand_fc"], "fou": ["avail_total"]}
+    metric_of = {"windfor": ["wind_fc"], "ndfd": ["demand_fc"], "fou": ["avail_total"], "margin": ["margin_fc"]}
     todo = []
     for name, start in START.items():
         held = pd.to_datetime(have.loc[have["metric"].isin(metric_of[name]), "issue_date"])
@@ -157,7 +172,7 @@ def fetch(http, lake, end: date | None = None, minutes: float = MINUTES, clock=t
 def probe(http):
     d = date.today() - timedelta(days=1)
     out = []
-    for name in ("windfor", "ndfd", "fou"):
+    for name in ("windfor", "ndfd", "fou", "margin"):
         df = PARSE[name](_request(http, name, d), d)
         out.append(f"{name} {len(df)} rows")
     return ("ok" if all(not x.endswith(" 0 rows") for x in out) else "partial"), "; ".join(out) + f" (issued {d})"
@@ -175,7 +190,7 @@ def features(lake, index: pd.DatetimeIndex, h: int) -> pd.DataFrame:
         return out
     iss["lead"] = (iss["target_date"] - iss["issue_date"]).dt.days
     for metric, max_h in (("wind_fc", 3), ("demand_fc", 14), ("avail_nuclear", 14), ("avail_gas", 14),
-                          ("avail_interconnect", 14)):
+                          ("avail_interconnect", 14), ("margin_fc", 14)):
         if h > max_h:
             continue
         m = iss[iss["metric"] == metric]

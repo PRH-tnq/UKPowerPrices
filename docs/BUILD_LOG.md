@@ -1,5 +1,43 @@
 # Build log
 
+## Second round: gas level, weather years, track record, new short-term inputs (6 Dec 2026)
+
+* Long-run gas level: tested how well each way of setting it forecast gas 1-5 years ahead from every third month
+  since 2005 (real prices since 1999). Mean or median of 10 or 15 years, all history, and 10 years leaving out the
+  2021-23 crisis were within a few per cent of each other; leaving out the crisis was slightly worse at every
+  horizon; 15 years was best by 2-4% at 2-5 years. `GAS_LEVEL_YEARS` 10 -> 15 (GBP 29.3 -> 28.2/MWh real).
+* Weather years (`forecast/weather_years.py`): the hourly long-term model drew weather from the last three years
+  only, a fresh year for each month. It now uses 1995 on: ERA5 daily wind power, solar radiation and heating
+  degree-days (Open-Meteo, already in the lake) mapped onto recent half-hourly shapes, calibrated on 2019 on (wind
+  r 0.95, solar r 0.95, demand +0.37 GW per degree-day within months). Each path keeps one weather year for a
+  whole calendar year. Backtest error unchanged or slightly lower at 6-12 months; weather alone now moves a year's
+  average by about +/-5.7 GBP/MWh (was +/-3); central about +1.3 (the last three years were windier than usual).
+  Stillest years 2010, 1997, 2021. `forecast.weather_years = false` restores the old behaviour.
+* Short-term model, three tests on the same footing (walk-forward, origins from Jul 2023, model "boost7" with
+  Elexon forecasts; MAE change):
+  - Recency weighting (rows halve in weight every 1, 2 or 4 years back): a 2-year half-life helped at 1-7 days
+    (+0.3 to +2.2%) and hurt at 14-30 days (-2.6 to -6.1%). Used up to 7 days (`forecast.recency_weighting`).
+  - NESO margin forecast (OCNMFD, 2-14 days, new in elexon_fc): +3.9 to +4.3% at 3-7 days, worse at 1-2 and 14.
+    Used from 3 to 7 days.
+  - French nuclear output (Energy-Charts, new fetcher ec_generation): small gains at every horizon (+0.1 to +1.1%).
+    Used throughout.
+  - Norwegian gas supply (National Gas: Langeled, beach including Norway; new series): -0.5 to +1.4% up to a week,
+    -3.3% at 30 days. Stored, not used. Gassco's maintenance file has no history, so not used either.
+* Run time: gradient boosting spread each small fit across every processor core, which cost far more in
+  coordination than it saved (one fit 1 s on one core, up to 60 s across cores). `short._one_thread` keeps each fit
+  on one core: the forecast step on the PC went from 42 to 20 minutes, results unchanged. The end-to-end check of
+  1-day skill in the synthetic world is relaxed from 0.10 to 0.05 (its straight-line relationships suit ridge;
+  gradient boosting scores 0.09 there).
+* Why the long-term central price rose today (model only, real 2026 GBP/MWh; each change switched off in turn on
+  the 6 Dec data): 2027 125 -> 132, 2028 77 -> 93, 2029 61 -> 75, 2030 64 -> 75. UK-EU carbon link +4.0, +10.4,
+  +9.8, +7.7 (the UK allowance moves to today's EU price, GBP 70/t, instead of following DESNZ's lower UK path);
+  market weight -2.8, +2.3, 0, 0; weather years +2.0, +1.0, +1.1, +1.2; 15-year gas level -0.8, -0.6, 0, -0.4;
+  the rest (about +3) from the refit on new data, including UK auction prices in the carbon history.
+* Track record: the ledger now also keeps each run's published 1, 7 and 30-day forecasts beside the outcome
+  (`forecast_hit`, migration 013). The Forecast page charts them against actual prices and checks for drift: the
+  live error over the last 30 scored days against the out-of-sample test's error for the same horizon, with a
+  warning above 1.3 times.
+
 ## Enhancements: CfD build-out, Elexon forecasts, UK carbon prices and the UK-EU link, market weight (6 Dec 2026)
 
 * Build-out: projects with a CfD round now build with the delivery rate of rounds at least 4 years old

@@ -136,7 +136,12 @@ def _design(df: pd.DataFrame, carbon: bool = False) -> pd.DataFrame:
 
 
 GAS_HISTORY_FROM = "2005-01-01"      # months used to estimate how fast gas reverts and how volatile it is
-GAS_LEVEL_YEARS = 10                 # the long-run level is the average (log, real) of the most recent years
+GAS_LEVEL_YEARS = 15                 # the long-run level is the average (log, real) of the most recent years
+# Tested 6 Dec 2026: gas forecast from every third month since 2005 (fitted reversion speed, real prices since 1999),
+# mean absolute error 1-5 years ahead, for the long-run level set as the mean or median of the last 10 or 15 years,
+# of all history, or of the last 10 years leaving out the 2021-23 crisis. Differences were small; 15 years was best
+# by 2-4% at 2-5 years ahead; leaving out the crisis was slightly worse at every horizon. 10 -> 15 years moved the
+# level from GBP 29.3 to 28.2/MWh (real 2026).
 
 
 def fit(df: pd.DataFrame, history_from: str = GAS_HISTORY_FROM, level_years: int = GAS_LEVEL_YEARS) -> dict:

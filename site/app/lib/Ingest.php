@@ -16,6 +16,7 @@ final class Ingest
         'correlation_rolling', 'granger_result', 'forecast_point', 'forecast_skill', 'forecast_driver', 'news_item',
         'outlook_model', 'outlook_value', 'outlook_synthesis', 'outlook_meta', 'pestel_factor', 'pestel_effect',
         'pestel_run', 'pestel_item', 'pestel_score', 'pestel_cat_year', 'pestel_total', 'forecast_ledger', 'iea_weo',
+        'forecast_hit',
     ];
     private const DELETABLE = [
         'observation_daily' => ['series_id'],

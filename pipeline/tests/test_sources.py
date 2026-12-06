@@ -352,6 +352,9 @@ def check_elexon_fc():
         if url.endswith("/NDFD"):
             return {"data": [{"publishTime": f"{day}T14:45:00Z", "forecastDate": str(day + timedelta(days=k)),
                               "demand": 30000 + k} for k in range(2, 15)]}
+        if url.endswith("/OCNMFD"):                              # two hourly issues; the later one is kept
+            return {"data": [{"publishTime": f"{day}T{hh}:12:00Z", "forecastDate": str(day + timedelta(days=k)),
+                              "surplus": (5000 if hh == "23" else 1) + k} for hh in ("22", "23") for k in range(2, 15)]}
         if url.endswith("/FOU2T14D"):
             if day < date(2026, 11, 28):
                 return {"data": []}
@@ -364,10 +367,13 @@ def check_elexon_fc():
         raise AssertionError(url)
     lake = lake_tmp()
     http = FakeHttp(routes)
-    EF.START.update({"windfor": date(2026, 11, 20), "ndfd": date(2026, 11, 20), "fou": date(2026, 11, 20)})
+    EF.START.update({"windfor": date(2026, 11, 20), "ndfd": date(2026, 11, 20), "fou": date(2026, 11, 20),
+                     "margin": date(2026, 11, 20)})
     n = EF.fetch(http, lake, end=date(2026, 12, 1), minutes=60)
     iss = EF.read(lake)
-    assert n > 0 and set(iss["metric"]) >= {"wind_fc", "demand_fc", "avail_nuclear", "avail_gas", "avail_interconnect"}
+    assert n > 0 and set(iss["metric"]) >= {"wind_fc", "demand_fc", "avail_nuclear", "avail_gas", "avail_interconnect",
+                                            "margin_fc"}
+    assert iss.loc[iss["metric"] == "margin_fc", "value"].min() > 5000
     w = iss[(iss["metric"] == "wind_fc") & (iss["issue_date"] == pd.Timestamp("2026-12-01"))]
     assert list(w["target_date"].dt.day) == [2, 3, 4] and w["value"].eq(10100).all()   # whole later days only
     ic = iss[(iss["metric"] == "avail_interconnect")]["value"].unique()
@@ -588,8 +594,36 @@ def check_title_rows():
     print("[ok] title lines above the column names are skipped (UK ETS auction file)")
 
 
+def check_ec_generation():
+    """Energy-Charts public power: France's nuclear series picked by name, hourly to Paris days (short days dropped),
+    one request per year, resumable."""
+    import tempfile
+    from ukpp.fetchers import ec_generation as G
+    from ukpp.lake import Lake
+    calls = []
+
+    class Http:
+        def get(self, url, params=None, timeout=None):
+            calls.append(params)
+            d0, d1 = date.fromisoformat(params["start"]), date.fromisoformat(params["end"])
+            t = pd.date_range(pd.Timestamp(d0) - pd.Timedelta(hours=1), pd.Timestamp(d1) + pd.Timedelta(hours=22),
+                              freq="h", tz="UTC")
+            return {"unix_seconds": [int(x.timestamp()) for x in t],
+                    "production_types": [{"name": "Load", "data": [1.0] * len(t)},
+                                         {"name": "Nuclear", "data": [40000.0 + x.day for x in t]}]}
+    lake = Lake(Path(tempfile.mkdtemp()))
+    G.START = date(2024, 12, 20)
+    n = G.fetch(Http(), lake, end=date(2025, 1, 10), sleep=lambda s: None)
+    s = lake.read_daily(["EU.GEN.NUCLEAR.FR"]).set_index("obs_date")["value"] if hasattr(lake, "read_daily") else None
+    assert n == 22 and len(calls) == 2, (n, calls)
+    if s is not None:
+        assert abs(float(s.loc[pd.Timestamp("2025-01-05")]) - 40005.0) < 1.0, s.head()
+    print("[ok] Energy-Charts generation: France nuclear by name, Paris days, one request per year")
+
+
 if __name__ == "__main__":
     check_title_rows()
+    check_ec_generation()
     check_nationalgas()
     check_neso()
     check_entsoe()
