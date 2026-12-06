@@ -17,6 +17,7 @@ Scheduled daily:  python -m ukpp daily   (see run_daily.bat)
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 import sys
 from datetime import date, timedelta
 
@@ -55,19 +56,31 @@ def cmd_init(args):
     print("OK — next: python -m ukpp probe")
 
 
+def cmd_samples(args):
+    from . import samples
+    cfg = load_config(args.config)
+    out = Path(cfg.data_dir).parent / "cache" / "samples"
+    for line in samples.run(out):
+        print(line)
+    print(f"saved in {out}")
+
+
 def cmd_probe(args):
     cfg, lake, http = _ctx(args)
     from .fetchers import elexon
     print("Elexon Insights:")
     for name, status, detail in elexon.probe(http, lake):
         print(f"  [{status:5}] {name}: {detail[:160]}")
-    from .fetchers import agsi, ecb, eia, entsoe, nationalgas, neso, worldbank
+    from .fetchers import agsi, desnz_eep, ecb, eia, entsoe, lccc, nationalgas, neso, smart_energy, worldbank
     from .news import sources as news_sources
     for label, fn in (("EIA", lambda: eia.probe(http, cfg.get("api_keys", "eia", default=""))),
                       ("ECB FX", lambda: ecb.probe(http)),
                       ("World Bank", lambda: worldbank.probe(http, cfg)),
                       ("National Gas", lambda: nationalgas.probe(http, cfg)),
                       ("NESO demand", lambda: neso.probe(http)),
+                      ("LCCC quarter-ahead", lambda: lccc.probe(http)),
+                      ("Smart Energy forwards", lambda: smart_energy.probe(http)),
+                      ("DESNZ EEP", lambda: desnz_eep.probe(http)),
                       ("ENTSO-E", lambda: entsoe.probe(http, cfg.get("api_keys", "entsoe", default=""))),
                       ("GIE AGSI+", lambda: agsi.probe(http, cfg.get("api_keys", "gie", default=""))),
                       ("News web pages", lambda: news_sources.probe_web(http)),
@@ -109,8 +122,8 @@ def cmd_probe(args):
 
 def cmd_fetch(args):
     cfg, lake, http = _ctx(args)
-    from .fetchers import (agsi, desnz, ecb, eia, elexon, entsoe, fes, fred, nationalgas, neso, ons, openmeteo,
-                           openmeteo_fc, worldbank)
+    from .fetchers import (agsi, desnz, ecb, eia, elexon, entsoe, fes, fred, lccc, nationalgas, neso, ons, openmeteo,
+                           openmeteo_fc, smart_energy, desnz_eep, worldbank)
     start = date.fromisoformat(args.since) if args.since else cfg.start_date
     end = date.today() - timedelta(days=1)
     pstart = max(start, cfg.uk_power_start)
@@ -146,6 +159,9 @@ def cmd_fetch(args):
         ("neso_fes", registry.SOURCE_ID["NESO_FES"], lambda: fes.fetch(http, lake)),
         ("gie_storage", registry.SOURCE_ID["GIE_AGSI"],
          lambda: agsi.fetch(http, lake, cfg.get("api_keys", "gie", default=""), start, end)),
+        ("lccc_forwards", registry.SOURCE_ID["LCCC"], lambda: lccc.fetch(http, lake)),
+        ("smart_energy", registry.SOURCE_ID["SMART_ENERGY"], lambda: smart_energy.fetch(http, lake, cfg)),
+        ("desnz_eep", registry.SOURCE_ID["DESNZ_EEP"], lambda: desnz_eep.fetch(http, lake, cfg)),
     ]
     for name, sid, fn in jobs:
         if only and not any(name.startswith(o) for o in only):
@@ -502,6 +518,7 @@ def main(argv=None):
     sp = ap.add_subparsers(dest="cmd", required=True)
     sp.add_parser("init").set_defaults(fn=cmd_init)
     sp.add_parser("probe").set_defaults(fn=cmd_probe)
+    sp.add_parser("samples", help="save one copy of each new public source page to data/cache/samples").set_defaults(fn=cmd_samples)
     p = sp.add_parser("fetch"); p.add_argument("--only", help="comma list of job prefixes: eia,ecb,worldbank,elexon,elexon_mid,openmeteo")
     p.add_argument("--eu-minutes", type=float, default=None,
                    help="time budget for European day-ahead prices from Energy-Charts (no ENTSO-E token); default 10")

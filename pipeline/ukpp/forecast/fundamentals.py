@@ -233,8 +233,12 @@ def gas_centre(model: dict, months: pd.DatetimeIndex, gas_anchor: float = 1.0,
     if forward is None or forward.dropna().empty:
         return np.full(T, mu)
     f = forward.reindex(months)
-    k_last = int(np.flatnonzero(f.notna().values).max()) if f.notna().any() else -1
-    f = np.log(f.interpolate(limit_area="inside").values)
+    if not f.notna().any():                       # the curve lies wholly outside the forecast months
+        return np.full(T, mu)
+    k_last = int(np.flatnonzero(f.notna().values).max())
+    # months before the curve's first contract (e.g. the rest of this month, when the curve starts next month) take
+    # its first price. Before 6 Dec 2026 they read an unset value, which wrecked any run with a current curve.
+    f = np.log(f.interpolate(limit_area="inside").bfill().values)
     out = np.empty(T)
     for t in range(T):
         if t <= k_last and np.isfinite(f[t]):

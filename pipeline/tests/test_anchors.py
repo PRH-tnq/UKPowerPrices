@@ -38,7 +38,14 @@ def main():
     # a scenario multiplier phases in over the forward months
     hi = np.exp(F.gas_centre(m, months, 1.5, gas))
     assert abs(hi[0] / c[0] - 1.5 ** (1 / 24)) < 1e-9 and abs(hi[23] / c[23] - 1.5) < 1e-9
-    # with no noise, simulated prices sit on the forward-implied path (start gas = first forward)
+    # a curve that starts after the forecast's first month (forecast from December, contracts from January): the
+    # early months take the first contract's price, never an unset value (bug before 6 Dec 2026)
+    months2 = pd.date_range("2026-12-01", periods=60, freq="MS")
+    late = np.exp(F.gas_centre(m, months2, 1.0, gas))
+    assert np.isfinite(late).all() and abs(late[0] - 70.0) < 1e-9 and np.allclose(late[1:25], gas.values)
+    p2, g2 = F.simulate(m, months2, pd.Series(0.5, index=months2), forward=gas, carbon_path=None, n=50, start_gas=70.0)
+    assert np.isfinite(g2).all() and 20 < np.median(g2[:, 1:24]) < 90
+        # with no noise, simulated prices sit on the forward-implied path (start gas = first forward)
     p, g = F.simulate(m, months, lc, forward=gas, carbon_path=carbon, n=5, start_gas=70.0)
     assert np.allclose(p[0, :24], power.values, atol=1e-6), (p[0, :5], power.values[:5])
     # carbon cost: EU allowance in GBP before May 2021, UK allowance after, plus Carbon Price Support

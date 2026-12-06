@@ -38,6 +38,18 @@ def _annual_from_daily(s: pd.Series) -> pd.Series:
     return s.groupby(s.index.year).mean()
 
 
+def third_party_dir(cfg) -> Path | None:
+    """The folder for forecasters' and market files: data/inbox/third_party unless `outlook.third_party_dir` names
+    another (absolute, or relative to the pipeline folder). Every source for the model lives under data/."""
+    from ..config import PIPELINE_DIR
+    raw = str(cfg.get("outlook", "third_party_dir", default="") or "").strip()
+    p = Path(raw) if raw else Path(cfg.inbox_dir) / "third_party"
+    if not p.is_absolute():
+        p = (PIPELINE_DIR / p).resolve()
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
 def run(cfg, lake, force: bool = False) -> dict:
     oc = lambda k, d=None: cfg.get("outlook", k, default=d)
     threshold = float(oc("divergence_threshold", 0.20))
@@ -168,7 +180,7 @@ def run(cfg, lake, force: bool = False) -> dict:
     # ---- third-party forecasts
     store = TP.Store(lake.root)
     st = lake.state()
-    tp_dir = oc("third_party_dir")
+    tp_dir = third_party_dir(cfg)
     if tp_dir:
         _, seen, m = TP.import_dir(tp_dir, store, st.get("outlook_files", {}), force=force)
         msgs += m

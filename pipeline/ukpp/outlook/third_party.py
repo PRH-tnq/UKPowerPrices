@@ -327,6 +327,14 @@ class Store:
             df[c] = pd.to_datetime(df[c]).dt.date
         return df
 
+    def replace_providers(self, new: pd.DataFrame) -> None:
+        """Write `new` and drop every earlier edition of its providers: for daily feeds (Smart Energy, LCCC) only the
+        current curve belongs on the Synthesis page; their history is kept in the lake instead."""
+        old = self.read()
+        if len(new):
+            old = old[~old["provider"].isin(set(new["provider"]))]
+        pd.concat([old, new], ignore_index=True).to_parquet(self.path, index=False)
+
     def write(self, new: pd.DataFrame) -> None:
         old = self.read()
         if len(new):

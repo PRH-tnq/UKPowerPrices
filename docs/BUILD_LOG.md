@@ -1,5 +1,29 @@
 # Build log
 
+## LCCC, Smart Energy and DESNZ sources; forward gas path fixed; third-party files under data/ (6 Dec 2026)
+
+* Third-party files moved from OneDrive (Research and reports/Third Party) to `data/inbox/third_party`, now the
+  default for `outlook.third_party_dir` (relative paths resolve from the pipeline folder). Originals removed after a
+  checksum match. Every source for the model now lives under `data/`.
+* New sources (fetch jobs `lccc_forwards`, `smart_energy`, `desnz_eep`; source ids 37-39; `ukpp probe` lines):
+  - LCCC open data (OGL): quarter-ahead forward baseload price per CfD quarter since 2017.
+  - Smart Energy market desk: one read of the public page a day; the page embeds JSON (`md-data`,
+    schema market-desk-public/1) with SEFE settlements and each contract's history since Apr 2026. Latest curve
+    only in the third-party store (`Store.replace_providers`); history as daily front-month series.
+  - DESNZ EEP Annex M (OGL), found through the GOV.UK content API: power, gas and carbon, three cases.
+  - Investing.com refused automated requests (HTTP 403 on both pages); not used, and not worked around.
+* Bug: `fundamentals.gas_centre` read an unset array element for forecast months before a forward curve's first
+  contract (curve from January, forecast from December), giving a first-month gas price near 1e62 and gas near
+  zero afterwards. Never hit before because no forward curve had been current. Leading months now take the
+  first contract's price; `test_anchors.py` covers a curve that starts after the forecast.
+* Effect on the long-term central forecast (real 2026 GBP/MWh, run of 6 Dec): with World Bank gas 2027 138,
+  2028 97, 2029 87, 2030 84; with Smart Energy gas forwards 132, 87, 70, 71, close to the market's own power
+  forwards (Cal-27 134, Cal-28 87, Cal-29 70, nominal); adding DESNZ's carbon path (power sector, falling to about
+  GBP 68/t by 2030 from GBP 87/t today) gives 127, 77, 61, 64.
+* Design note for review: DESNZ carbon is the only forecaster carbon path young enough to count, so it alone sets
+  the carbon path (Aurora and Cornwall Insight editions are past 12 months). Set `forecast.carbon_price_path` to
+  override.
+
 ## Tomorrow's European day-ahead prices in the 1- and 2-day forecasts (5 Dec 2026)
 
 With the European prices loaded (2015 onwards, all seven zones), tested on real data, walk-forward 2018-2026:

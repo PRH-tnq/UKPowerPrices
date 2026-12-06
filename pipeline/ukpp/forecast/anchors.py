@@ -4,10 +4,11 @@ Gas. Over the first two or three years the market's forward prices are the best 
 better than a statistical reversion to a historical average. The central gas path therefore follows:
   1. NBP gas forwards, if a current edition is in the third-party store (a provider whose name contains "NBP" or
      "gas", e.g. a CSV in the template format with provider "NBP gas forwards"; values GBP/MWh thermal, or p/therm
-     when the provider name says "p/therm"); else
+     when the provider name says "p/therm"). Read daily from the Smart Energy market desk (fetchers/smart_energy.py,
+     SEFE settlements, about three years ahead); else
   2. the gas price implied by current GB baseload power forwards (Bloomberg file): the gas price at which the
      fitted model reproduces each forward month (fundamentals.implied_gas); else
-  3. otherwise the forecasters' gas paths: Aurora's and Cornwall Insight's gas assumptions (imported with their
+  3. otherwise the forecasters' gas paths: Aurora's, Cornwall Insight's and DESNZ's (EEP Annex M) gas assumptions (imported with their
      power forecasts) and any template CSV whose provider names gas (e.g. "World Bank gas (USD/mmbtu)"), annual,
      the latest edition of each, weighted by age (half each `outlook.age_half_life_months`, none past
      `outlook.max_age_months`) and averaged; their Low / High cases set the low- and high-gas scenarios; else
@@ -46,11 +47,11 @@ def _fresh(tp: pd.DataFrame, as_of: pd.Timestamp, max_age_days: int, gas: bool) 
     if tp.empty:
         return tp
     v = pd.to_datetime(tp["vintage"])
-    tp = tp[(as_of - v).dt.days.between(0, max_age_days)]
-    if tp.empty:
+    tp = tp[(as_of - v).dt.days.between(0, max_age_days) & (tp["granularity"] == "M")]   # monthly curves only:
+    if tp.empty:                                       # LCCC's quarterly forwards never displace a monthly curve
         return tp
     latest = pd.to_datetime(tp["vintage"]).max()
-    return tp[(pd.to_datetime(tp["vintage"]) == latest) & (tp["granularity"] == "M")]
+    return tp[pd.to_datetime(tp["vintage"]) == latest]
 
 
 def _to_gbp_mwh(values: pd.Series, provider: str, lake) -> pd.Series:

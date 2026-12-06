@@ -53,7 +53,7 @@ gas_level_years = 10         # the long-run gas level = real average of this man
 # Your PESTEL workbook (Combined PESTEL.xlsx layout) and the folder you drop consultants' files into. Both are read
 # in place; licensed files are never copied into git.
 pestel_workbook = ""      # e.g. "C:/Users/you/OneDrive/Documents/Research/Combined PESTEL.xlsx"
-third_party_dir = ""      # e.g. "C:/Users/you/OneDrive/Documents/Research/Third Party"
+third_party_dir = ""      # empty = data/inbox/third_party (recommended: keep every source under data/)
 divergence_threshold = 0.20   # UKPP 'diverges' in a year when it is this far from the other models' median
 future_inflation = 0.02       # CPI growth assumed after the last published ONS month
 stale_months = 6              # editions older than this are flagged on the Synthesis page

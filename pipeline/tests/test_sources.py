@@ -184,6 +184,155 @@ def check_energy_charts():
     print(f"[ok] Energy-Charts: hourly prices to local days, time budget stops and resumes, 404 is empty ({n} rows first run)")
 
 
+# ---------------------------------------------------------------- LCCC quarter-ahead forwards
+def check_lccc():
+    from ukpp.fetchers import lccc
+    from ukpp.outlook.third_party import Store
+    recs = [
+        {"Quarterly_Obligation_Period": "Determination 01/10/2026-31/12/2026", "Period_Start": "2026-10-01 00:00:00",
+         "Period_End": "2026-12-31 00:00:00", "Market_Price_Date": "2026-05-28 00:00:00",
+         "Forecast_Time_Weighted_IMRP_GBP_Per_MWh": "103.0000", "Forecast_Generation_Weighted_IMRP_GBP_Per_MWh": "103.1262",
+         "Market_Price_date": None},
+        {"Quarterly_Obligation_Period": "In Period Adjustment", "Period_Start": "2024-02-25 00:00:00",
+         "Period_End": "2024-03-31 00:00:00", "Market_Price_Date": "2024-01-22 00:00:00",
+         "Forecast_Time_Weighted_IMRP_GBP_Per_MWh": "53.1300", "Forecast_Generation_Weighted_IMRP_GBP_Per_MWh": "53.1257"},
+        {"Quarterly_Obligation_Period": "Determination 01/04/2026-30/06/2026", "Period_Start": "2026-04-01 00:00:00",
+         "Period_End": "2026-06-30 00:00:00", "Market_Price_Date": "2025-11-28 00:00:00",
+         "Forecast_Time_Weighted_IMRP_GBP_Per_MWh": "68.2055", "Forecast_Generation_Weighted_IMRP_GBP_Per_MWh": "68.2470"},
+        {"Quarterly_Obligation_Period": "Determination 01/07/2017-30/09/2017", "Period_Start": "2017-07-01 00:00:00",
+         "Period_End": "2017-09-30 00:00:00", "Market_Price_Date": None, "Market_Price_date": "2017-03-01 00:00:00",
+         "Forecast_Time_Weighted_IMRP_GBP_Per_MWh": "40.5", "Forecast_Generation_Weighted_IMRP_GBP_Per_MWh": ""},
+        {"Quarterly_Obligation_Period": "Determination 01/01/2027-31/03/2027", "Period_Start": "2027-01-01 00:00:00",
+         "Period_End": "2027-03-31 00:00:00", "Market_Price_Date": "2026-08-27 00:00:00",
+         "Forecast_Time_Weighted_IMRP_GBP_Per_MWh": "", "Forecast_Generation_Weighted_IMRP_GBP_Per_MWh": ""},
+    ]
+    js = {"success": True, "result": {"records": recs}}
+    t = lccc.parse(js)
+    assert len(t) == 3, t                                   # adjustment and empty value skipped
+    assert t["quarter"].min() == pd.Timestamp("2017-07-01")   # old field spelling for the market date
+    lake = lake_tmp()
+    http = FakeHttp(lambda req: js)
+    assert lccc.fetch(http, lake) == 3
+    st = Store(lake.root).read()
+    assert set(st["vintage"]) == {date(2026, 5, 28)}                      # newest market date only
+    q4 = st[(st["provider"] == lccc.PROVIDER) & (st["period_start"] == date(2026, 10, 1))]
+    assert len(q4) == 1 and q4["value"].iloc[0] == 103.0 and q4["vintage"].iloc[0] == date(2026, 5, 28)
+    assert q4["granularity"].iloc[0] == "Q" and q4["basis"].iloc[0] == "nominal"
+    assert len(lccc.read(lake)) == 3
+    print("[ok] LCCC: quarter-ahead forwards from determinations only, to the lake and the third-party store")
+
+
+# ---------------------------------------------------------------- Smart Energy market desk
+def se_page():
+    import json as _j
+    snap = {"schema": "market-desk-public/1",
+            "freshness": {"reportDate": "2026-12-04", "settlementDate": "2026-12-03"},
+            "power": [{"key": "jan27", "label": "Jan-27", "type": "month", "price": 190.0},
+                      {"key": "q227", "label": "Q2-27", "type": "quarter", "price": 128.0},
+                      {"key": "win27", "label": "Win-27", "type": "season", "price": 117.0},
+                      {"key": "cal27", "label": "Cal-27", "type": "calendar", "price": 134.0},
+                      {"key": "cal28", "label": "Cal-28", "type": "calendar", "price": 87.0}],
+            "gas": [{"key": "jan27", "label": "Jan-27", "type": "month", "price": 202.0},
+                    {"key": "cal27", "label": "Cal-27", "type": "calendar", "price": 159.0}],
+            "spot": {"reportDate": "2026-12-04", "gas": {"price": 203.4, "previousReportDate": "2026-12-03",
+                                                          "previousPrice": 215.8}}}
+    hist = {"power": [{"key": "dec26", "type": "month", "points": [["2026-11-28", 205.0, "2026-11-27"],
+                                                                   ["2026-12-01", 199.0, "2026-11-30"]]},
+                      {"key": "jan27", "type": "month", "points": [["2026-12-02", 195.0, "2026-12-01"]]}],
+            "gas": []}
+    data = {"version": "x", "snapshot": snap, "history": hist}
+    return ("<html><body><p>Market desk</p><script type=\"application/json\" id=\"md-data\">\n"
+            + _j.dumps(data) + "</script></body></html>").encode()
+
+
+def check_smart_energy():
+    from ukpp.fetchers import smart_energy as SE
+    from ukpp.outlook.third_party import Store
+    assert SE.months_of("win27", "season")[0] == date(2027, 10, 1) and SE.months_of("win27", "season")[-1] == date(2028, 3, 1)
+    assert SE.months_of("q227", "quarter") == [date(2027, 4, 1), date(2027, 5, 1), date(2027, 6, 1)]
+    lake = lake_tmp()
+    cfg = type("C", (), {"inbox_dir": lake.root / "inbox"})()
+    http = FakeHttp(lambda req: se_page())
+    n = SE.fetch(http, lake, cfg, today=date(2026, 12, 6))
+    assert n > 0 and len(http.calls) == 1
+    assert SE.fetch(http, lake, cfg, today=date(2026, 12, 6)) == 0 and len(http.calls) == 1   # once a day
+    st = Store(lake.root).read()
+    p = st[(st["provider"] == SE.POWER) & (st["vintage"] == date(2026, 12, 3))]
+    m = p[p["granularity"] == "M"].set_index("period_start")["value"]
+    assert m[date(2027, 1, 1)] == 190.0 and m[date(2027, 5, 1)] == 128.0       # month beats quarter
+    assert m[date(2027, 3, 1)] == 134.0 and m[date(2027, 11, 1)] == 117.0      # calendar fills, season beats it
+    assert m[date(2028, 2, 1)] == 117.0 and m[date(2028, 6, 1)] == 87.0        # winter runs into the next year
+    a = p[p["granularity"] == "A"].set_index("period_start")["value"]
+    assert a[date(2027, 1, 1)] == 134.0 and a[date(2028, 1, 1)] == 87.0
+    assert set(st["vintage"]) == {date(2026, 12, 3)}                            # latest curve only (history in the lake)
+    g = st[st["provider"] == SE.GAS]
+    assert g["basis"].eq("nominal").all() and "therm" in SE.GAS
+    fm = lake.read_daily(codes=["UK.POWER.FWD.FRONT_MONTH"]).set_index("obs_date")["value"]
+    assert fm[pd.Timestamp("2026-11-27")] == 205.0 and fm[pd.Timestamp("2026-12-03")] == 190.0
+    assert (cfg.inbox_dir / "smart_energy" / "market-desk_latest.html").exists()
+    print("[ok] Smart Energy: one page read a day, contracts to monthly and annual curves, front-month series")
+
+
+# ---------------------------------------------------------------- DESNZ EEP Annex M
+def eep_ods() -> bytes:
+    import io
+    years = list(range(2022, 2031))
+    def sheet(scale):
+        rows = [["Reference - Annex M"] + [None] * (4 + len(years)), [None] * (5 + len(years)),
+                ["metric", "coverage", "fuel", "units", "note"] + years,
+                ["Population", None, None, "Annual growth", "[note 4]"] + [0.01] * len(years),
+                ["Carbon price", "Electricity supply sector", None, "£/tCO2 (2024 prices)", None] + [50.0] * len(years),
+                ["Price - Wholesale", None, "Natural gas", "p/therm (2024 prices)", None] + [80.0 * scale] * len(years),
+                ["Price - Wholesale", None, "Electricity (volume weighted)", "p/kWh (2024 prices)", None] + [9.0] * len(years),
+                ["Price - Wholesale", None, "Electricity (baseload)", "p/kWh (2024 prices)", None] + [7.5 * scale] * len(years)]
+        return pd.DataFrame(rows)
+    b = io.BytesIO()
+    with pd.ExcelWriter(b, engine="odf") as w:
+        pd.DataFrame([["EEP - Annex M"]]).to_excel(w, sheet_name="Cover_sheet", header=False, index=False)
+        for name, sc in (("Reference", 1.0), ("FFP_Low", 0.8), ("FFP_High", 1.3)):
+            sheet(sc).to_excel(w, sheet_name=name, header=False, index=False)
+    return b.getvalue()
+
+
+def check_desnz_eep():
+    from ukpp.fetchers import desnz_eep as E
+    from ukpp.outlook.third_party import Store
+    col = {"links": {"documents": [
+        {"base_path": "/government/publications/energy-and-emissions-projections-2023-to-2050", "public_updated_at": "2025-04-15"},
+        {"base_path": "/government/publications/energy-and-emissions-projections-2024-to-2050", "public_updated_at": "2026-02-03"},
+        {"base_path": "/government/publications/updated-energy-and-emissions-projections-2019", "public_updated_at": "2026-06-01"}]}}
+    pub = {"first_published_at": "2026-02-03T13:34:39+00:00", "details": {"attachments": [
+        {"title": "Annex L: Total electricity generating capacity", "url": "https://assets/x/Annex_L.ods"},
+        {"title": "Annex M: Growth assumptions and prices", "url": "https://assets/y/Annex_M_assumptions_growth_price.ods"}]}}
+    ods = eep_ods()
+
+    def routes(req):
+        url = req[1]
+        if url.endswith("/collections/energy-and-emissions-projections"):
+            return col
+        if url.endswith("2024-to-2050"):
+            return pub
+        if url.endswith("Annex_M_assumptions_growth_price.ods"):
+            return ods
+        raise AssertionError(url)
+    lake = lake_tmp()
+    cfg = type("C", (), {"inbox_dir": lake.root / "inbox"})()
+    http = FakeHttp(routes)
+    assert E.fetch(http, lake, cfg) > 0
+    assert E.fetch(http, lake, cfg) == 0                      # same edition: not downloaded again
+    st = Store(lake.root).read()
+    p = st[(st["provider"] == "DESNZ EEP")].pivot_table(index="period_start", columns="scenario", values="value")
+    assert p.index.min() == date(2026, 1, 1)                  # from the publication year
+    assert p.loc[date(2030, 1, 1), "central"] == 75.0 and p.loc[date(2030, 1, 1), "high"] == 97.5   # p/kWh x 10
+    g = st[(st["provider"] == "DESNZ EEP gas") & (st["scenario"] == "central")]["value"].iloc[0]
+    assert abs(g - 80 / 100 / 0.0293071) < 0.01               # p/therm -> GBP/MWh thermal
+    c = st[st["provider"] == "DESNZ EEP carbon"]
+    assert c["value"].eq(50.0).all() and st["basis"].eq("real:2024").all()
+    assert set(st["vintage"]) == {date(2026, 2, 3)}
+    assert (cfg.inbox_dir / "desnz_eep" / "Annex_M_assumptions_growth_price.ods").exists()
+    print("[ok] DESNZ EEP: newest edition found on GOV.UK, Annex M power, gas and carbon in three cases, loaded once")
+
+
 # ---------------------------------------------------------------- AGSI+
 def agsi_routes(req):
     _, url, params, headers = req
@@ -378,6 +527,9 @@ if __name__ == "__main__":
     check_neso()
     check_entsoe()
     check_energy_charts()
+    check_lccc()
+    check_smart_energy()
+    check_desnz_eep()
     check_agsi()
     check_agsi_gb_join()
     check_agsi_gaps()

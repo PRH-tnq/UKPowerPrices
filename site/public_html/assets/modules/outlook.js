@@ -7,7 +7,7 @@ App.register({
     const d = await api("outlook.latest");
     if (!d.meta) {
       view.append(h("div", { class: "panel" }, App.empty("No comparison yet",
-        "Set outlook.pestel_workbook and outlook.third_party_dir in pipeline/config.toml, then press Update all data " +
+        "Set outlook.pestel_workbook in pipeline/config.toml and put forecasters' files in data\\inbox\\third_party, then press Update all data " +
         "(or run python -m ukpp outlook and python -m ukpp sync).")));
       return;
     }

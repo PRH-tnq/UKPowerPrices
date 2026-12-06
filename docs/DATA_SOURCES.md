@@ -16,6 +16,9 @@ Automatic sources are fetched by `python -m ukpp fetch`. File sources are downlo
 | NESO Data Portal, Historic Demand Data (no key) | National and transmission demand; embedded (distribution-connected) wind and solar output and capacity; pumped-storage pumping; Scotland–England transfer; **net** flow on every power interconnector (import +) | 2001 → | NESO Open Data Licence |
 | ENTSO-E Transparency Platform (free token, optional) | Day-ahead power prices: France, Netherlands, Belgium, Germany, Norway (NO2), Denmark (DK1), Ireland (SEM) | 2015 → (Ireland 2018 →) | ENTSO-E terms, attribution |
 | Energy-Charts (Fraunhofer ISE), used when there is no ENTSO-E token | The same day-ahead prices, no registration; 2 requests a minute, so the first load runs over several updates (10-minute budget each, `fetch --eu-minutes` to change) | 2015 → | CC BY 4.0, attribution: Energy-Charts.info / Bundesnetzagentur, SMARD.de |
+| LCCC data portal, forecast market reference prices | Quarter-ahead GB baseload price from the forward market (time-weighted forecast IMRP for each CfD quarter, from forward prices on a stated market date). History kept in `lake/lccc/quarter_forwards.parquet`; the latest on the Synthesis page as "LCCC quarter-ahead forwards" | 2017 → | Open Government Licence v3.0 |
+| Smart Energy market desk (one public page read a day) | GB baseload power and NBP gas forwards, SEFE end-of-day settlements: months M+1..M+3, quarters, seasons, calendar years to about 3 years ahead. The gas curve drives the forecast's gas path while fresh; the power curve is a market view on the Synthesis page; daily series `UK.POWER.FWD.FRONT_MONTH`, `UK.GAS.NBP.FRONT_MONTH`, `UK.GAS.NBP.SPOT` | Apr 2026 → | © Smart Energy Company, all rights reserved: private research only, the page copy (`data/inbox/smart_energy`) and prices stay under `data/` and in the signed-in portal |
+| DESNZ Energy and Emissions Projections, Annex M (GOV.UK content API; newest edition found automatically, downloaded when it changes) | Baseload wholesale electricity, gas and power-sector carbon price paths, central / low / high fossil-fuel cases, real 2024 money. Power on the Synthesis page ("DESNZ EEP"); gas and carbon join the forecasters' paths | Publication year → 2050 | Open Government Licence v3.0 |
 | GIE AGSI+ (free key, optional) | Gas storage fullness, stock and net withdrawal: EU, Germany, Netherlands, GB. GB is AGSI+'s "GB" (to 30 Dec 2020) joined to "GB*" (post-Brexit); it covers the reporting sites only (Stublach, Holford, Humbly Grove; Hornsea and Aldbrough to Feb 2021), not Rough | 2011 → | GIE terms, attribution |
 | News (see FORECAST.md) | OilForecast archive (2010 →), UK energy RSS feeds (incl. FT EU Energy, City AM), energy web pages (Columbia CGEP, Oxford Energy, Euronews, Energy Connects, World Energy News), Guardian, GDELT; labelled for GB power impact by the UKPP model. The NYT backfill was removed in Dec 2026 (NYT is ending API access); NYT articles already collected are kept | 2010 → | Headlines and links only; articles remain the publishers' copyright |
 | ONS (no key) | UK consumer prices index D7BT (CPI, 2015=100), monthly. Puts forecasts quoted in different years' money on one basis (see OUTLOOK.md) | 1988 → | OGL v3 |
@@ -49,12 +52,15 @@ forms; the first that answers is remembered.
 | `inbox/manual/` (World Bank) | The **Commodity Markets Outlook** price forecasts table, each April and October: the "Forecasts" PDF from worldbank.org/en/research/commodity-markets (or an Excel sheet of the same table). Any file with "CMO" or "Commodity" in its name; the "Natural gas, Europe" row ($/mmbtu) is read for each forecast year and dated to the edition. The Overview and Forecast pages remind you when a new edition is due (from 28 April / 28 October). Needs `pip install pypdf` for the PDF | — | `import-files` (in Update all data) |
 | `inbox/reserves/` | Country proved reserves: `country,year,oil_bn_bbl,gas_tcm,source` (see `_template.csv`). Energy Institute Statistical Review (country data to 2020), OPEC ASB, EIA International | — | `reserves` |
 
-### Other organisations' forecasts and the PESTEL model (read in place, not from the inbox)
+### Other organisations' forecasts and the PESTEL model
+
+Forecasters' and market files go in `data/inbox/third_party` (every model source lives under `data/`); the
+PESTEL workbook is read in place from `outlook.pestel_workbook`.
 
 | Where (config `[outlook]`) | What | Load with |
 |---|---|---|
 | `pestel_workbook` | Your PESTEL workbook (`Combined PESTEL.xlsx` layout): 60 factors with yearly impacts and weights, Cost Attribution, Model 1 and Model 2 | `outlook` |
-| `third_party_dir` | Consultants' and market forecasts, recognised by content: Aurora *GBR Power Renewables Market Forecast*, Cornwall Insight *GB Power Curve Databook* (.xlsm), Bloomberg *EnergyForwards*, or any other provider as a CSV in the template layout. Every edition is kept. **Licensed to you; stored under `data/` only and shown only in the signed-in portal** | `outlook` |
+| `third_party_dir` (default `data/inbox/third_party`) | Consultants' and market forecasts, recognised by content: Aurora *GBR Power Renewables Market Forecast*, Cornwall Insight *GB Power Curve Databook* (.xlsm), Bloomberg *EnergyForwards*, or any other provider as a CSV in the template layout. Every edition is kept. **Licensed to you; stored under `data/` only and shown only in the signed-in portal** | `outlook` |
 
 ### Oil and gas field reserves (GOGET)
 
