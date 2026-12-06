@@ -262,6 +262,10 @@ def weather_fc(panel: pd.DataFrame, leads: pd.DataFrame, issued: pd.DataFrame, h
 
 
 OFFICIAL_MIN_DAYS = 180
+# Elexon system forecasts (fetchers/elexon_fc.py). Tested 6 Dec 2026 (walk-forward, origins from Jul 2023, model
+# "boost7"): MAE lower by 8.5% at 1 day, 9.7% at 2, 3.0% at 3, 0.8% at 5; no change at 7; 1.9% higher at 10 and 14.
+# So used up to 5 days ahead (`forecast.official_forecasts = false` turns them off).
+OFFICIAL_MAX_H = 5
 
 
 def _thin(cal: pd.DataFrame, official: dict | None, h: int, tm: pd.Series) -> list[str]:

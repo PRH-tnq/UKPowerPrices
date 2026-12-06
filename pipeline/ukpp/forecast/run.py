@@ -94,9 +94,15 @@ def run(cfg, lake, end: date | None = None, demand_growth: float | None = None) 
     from ..fetchers import openmeteo_fc as WF
     S.SHORT_MODEL = str(cfg.get("forecast", "short_model", default="boost7")).lower()
     wx_hist, wx_live, wx_info = S.weather_fc(panel, WF.read_leads(lake), WF.read_issued(lake))
-    oos, _ = S.walk_forward(panel, wx=wx_hist)
+    # Elexon system forecasts as issued (wind, demand, availability), up to OFFICIAL_MAX_H days ahead
+    official = None
+    if cfg.get("forecast", "official_forecasts", default=True):
+        from ..fetchers import elexon_fc as EFC
+        official = {h: EFC.features(lake, panel.index, h) for h in S.HORIZONS if h <= S.OFFICIAL_MAX_H}
+        official = {h: v for h, v in official.items() if len(v.columns)} or None
+    oos, _ = S.walk_forward(panel, wx=wx_hist, official=official)
     sk_short = S.skill_table(oos)
-    now = S.forecast_now(panel, oos, wx=wx_hist, wx_live=wx_live)
+    now = S.forecast_now(panel, oos, wx=wx_hist, wx_live=wx_live, official=official)
     hs = now["h"].values
     short_q = {q: np.interp(np.minimum(h, hs.max()), hs, now[q].values) for q in ("p10", "p50", "p90")}
 

@@ -5,8 +5,10 @@
 * Build-out: projects with a CfD round now build with the delivery rate of rounds at least 4 years old
   (AR1-AR4: 0.92 of 18.7 GW judged), at a technology lag from the award year (`pipeline_build.cfd_delivery`).
 * Elexon system forecasts as issued (fetch job `elexon_forecasts`; WINDFOR from 2020, NDFD from 2023, FOU2T14D
-  from 2022; `lake/elexon_fc/issues.parquet`). Features for the short-term model are ready (`short.py official=`)
-  but stay off until the history is loaded and a walk-forward test shows they help.
+  from 2022; `lake/elexon_fc/issues.parquet`). Issue times follow the UK clock, so requests are made in UK time
+  (the first load missed April-October). Walk-forward test from Jul 2023: MAE 8.5% lower at 1 day, 9.7% at 2, 3.0%
+  at 3, 0.8% at 5, none at 7, worse beyond. Used up to 5 days ahead (`forecast.official_forecasts`). Columns with
+  fewer than 180 training days at a refit are left out.
 * UK carbon prices were never in the lake: the UK ETS auction report has two title lines above its column names,
   which the manual importer read as the header. `files._read_any` now finds the header row; the value column falls
   back to "Clearing Price". 139 auctions (Jun 2021 - Dec 2026) loaded; history now costs carbon at the UK price
