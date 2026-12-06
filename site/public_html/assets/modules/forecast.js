@@ -61,6 +61,8 @@ App.register({
     const cmp = h("input", { type: "checkbox", checked: st.compare, onchange: (e) => { st.compare = e.target.checked; load(); } });
     const oth = h("input", { type: "checkbox", checked: st.others, onchange: (e) => { st.others = e.target.checked; load(); } });
     const chartEl = h("div", { class: "chart-box tall" });
+    // hover details go in this panel below the chart rather than a pop-up over it, so the lines stay visible
+    const readEl = h("div", { class: "chart-readout", "aria-live": "polite" }, h("span", { class: "muted" }, "Hover over the chart for the values on each date."));
     const synNote = h("p", { class: "note warn", hidden: true });
     const headline = h("div", { class: "kpis" });
     const annualEl = h("div", {});
@@ -90,7 +92,7 @@ App.register({
           h("p", {}, run.summary || "No run summary."))),
       headline,
       h("div", { class: "panel" }, h("div", { class: "panel-head" }, h("h2", {}, `GB baseload price (${M.perMWh()})`),
-        h("span", { class: "muted" }, "Line: median. Band: 10–90% range. Ctrl+scroll to zoom.")), chartEl, synNote,
+        h("span", { class: "muted" }, "Line: median. Band: 10–90% range. Ctrl+scroll to zoom.")), chartEl, readEl, synNote,
         h("p", { class: "note" }, `Up to ${run.blend_days ? run.blend_days[0] : 45} days ahead the forecast comes from the short-term model (recent prices, gas, wind, demand, interconnectors, European prices, news). It blends into the long-term model by day ${run.blend_days ? run.blend_days[1] : 90}, which works from gas prices and the build-out of wind, solar and nuclear in your project database. Beyond a few months it describes a range of outcomes, not a prediction of any one day.`)),
       h("div", { class: "panel" }, h("div", { class: "panel-head" }, h("h2", {}, "What drives this forecast"),
         h("span", { class: "muted" }, "Written from the model's own figures for the period and scenario shown")), storyEl),
@@ -192,7 +194,7 @@ App.register({
       }
       const prev = rows_prev(r);
       if (prev && Math.abs(r.nuclear - prev.nuclear) >= 300) out.push(`• Nuclear capacity ${fmt.num(prev.nuclear / 1000, 1)} → ${fmt.num(r.nuclear / 1000, 1)} GW`);
-      if (out.length === 2) out.push("• Seasonal demand and wind / solar output (the last three years' half-hourly patterns)");
+      if (out.length === 2) out.push("• Seasonal demand and wind / solar output (weather of 1995 onwards on recent half-hourly patterns)");
       if (Math.abs(r.pestel) >= 0.5) out.push(`PESTEL adds ${r.pestel > 0 ? "+" : "−"}£${fmt.num(Math.abs(r.pestel), 1)} to this month's level`);
       return out;
     }
@@ -210,7 +212,7 @@ App.register({
       const term = (v, d, txt) => `${v < 0 ? "−" : "+"} ${fmt.num(Math.abs(v), d)}${txt}`;
       const hr = run.hourly || {};
       const fuelWord = f.carbon ? "fuel (gas + carbon)" : "gas";
-      if (run.long_model === "hourly") rows.push(["Long-term model", `Hourly residual-demand model: each half-hour's price = a(R) + b(R) x ${fuelWord}, R = demand − wind − solar − nuclear; fitted on ${fmt.num(hr.n_halfhours || 0, 0)} half-hours (${(hr.sample || []).join(" to ")}), R² ${fmt.num(hr.r2_halfhour, 2)} half-hourly, ${fmt.num(hr.r2_month, 2)} monthly. Future half-hours re-use the last three years' demand and weather patterns at future capacities, with new batteries shifting demand within each day.`]);
+      if (run.long_model === "hourly") rows.push(["Long-term model", `Hourly residual-demand model: each half-hour's price = a(R) + b(R) x ${fuelWord}, R = demand − wind − solar − nuclear; fitted on ${fmt.num(hr.n_halfhours || 0, 0)} half-hours (${(hr.sample || []).join(" to ")}), R² ${fmt.num(hr.r2_halfhour, 2)} half-hourly, ${fmt.num(hr.r2_month, 2)} monthly. ${hr.weather_years && hr.weather_years.n_years ? `Future half-hours use the weather of ${hr.weather_years.n_years} years (${(hr.weather_years.weather_years || []).join(" to ")}, ERA5 reanalysis) on recent half-hourly demand and output patterns, one weather year per simulated year,` : "Future half-hours re-use the last three years' demand and weather patterns"} at future capacities, with new batteries shifting demand within each day.`]);
       else if (f.r2 !== undefined) rows.push(["Long-term model", `Monthly price = ${fmt.num(p.const, 1)} ${term(p.gas, 2, " x " + fuelWord)} ${term(p.lowcarbon, 1, " x low-carbon share")} ${term(p.gas_x_lc, 2, " x " + fuelWord + " x share")} + season; R² ${fmt.num(f.r2, 2)} on ${f.n} months (${(f.sample || []).join(" to ")})` + (hr.note ? `. Hourly model: ${hr.note}` : hr.used === false && hr.backtest ? ". The hourly model tested less accurately at 12-24 months, so it is not used" : "")]);
       const ga = run.gas_anchor || {};
       if (f.gas_long_run !== undefined) rows.push(["Gas price path", (ga.months ? `Follows ${ga.source} for ${ga.months} months (${fmt.num(ga.first, 0)} → ${fmt.num(ga.last, 0)} GBP/MWh(th)), then ` : `Starts at ${fmt.num(f.last_gas, 0)} GBP/MWh(th) and `)
@@ -344,10 +346,11 @@ App.register({
       say(nucTxt, seasTxt, riskTxt);
     }
 
-    // Beyond 90 days the daily values are a monthly level x a weekday factor; the chart and the headline figures use a
-    // centred 7-day average there so the weekly cycle (weekends are cheaper) doesn't hide the trend. The daily
-    // figures are unchanged in the CSV download and tables.
-    const SMOOTH_AFTER = 90;
+    // From day 45 the long-term model comes in (fully from day 90), and its daily values carry a weekday factor
+    // (weekends are cheaper); the chart and the headline figures use a centred 7-day average from there so the
+    // weekly cycle doesn't show as a zigzag across the hand-over. The daily figures are unchanged in the CSV
+    // download and tables.
+    const SMOOTH_AFTER = 45;
     const smooth = (rows, asOf) => {
       const t0 = Date.parse(asOf + "T00:00:00Z"), n = rows.length;
       return rows.map((r, i) => {
@@ -390,7 +393,7 @@ App.register({
         { label: "Actual", data: hist.map((r) => ({ x: r[0], y: r[1] })), borderColor: App.cssVar("--ink") || "#333", borderWidth: 1.2, pointRadius: 0 },
         { label: "90%", data: fc.map((r) => ({ x: r[0], y: r[3] })), borderColor: "transparent", backgroundColor: col + "26", fill: "+1", pointRadius: 0 },
         { label: "10%", data: fc.map((r) => ({ x: r[0], y: r[1] })), borderColor: "transparent", pointRadius: 0, fill: false },
-        { label: SCEN[st.scenario] + " median (7-day average after 90 days)", data: fc.map((r) => ({ x: r[0], y: r[2] })), borderColor: col, borderWidth: 2, pointRadius: 0 },
+        { label: SCEN[st.scenario] + " median (7-day average after 45 days)", data: fc.map((r) => ({ x: r[0], y: r[2] })), borderColor: col, borderWidth: 2, pointRadius: 0 },
       ];
       if (st.compare) {
         const by = {};
@@ -428,7 +431,8 @@ App.register({
         options: { interaction: { mode: "ukppDate", intersect: false }, parsing: true,
           scales: { x: App.timeScale(), y: { title: { display: true, text: M.perMWh() } } },
           plugins: { zoom: App.zoomOpts, legend: { labels: { filter: (i) => !["90%", "10%"].includes(i.text) } },
-                     tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${fmt.num(c.raw.y, 1)}`,
+                     tooltip: { enabled: false, external: (ctx) => readout(ctx.tooltip),
+                       callbacks: { label: (c) => `${c.dataset.label}: ${fmt.num(c.raw.y, 1)}`,
                        afterBody: (items) => {
                          const d = items.length ? String(items[0].raw.x).slice(0, 10) : "";
                          if (!d || d <= s.as_of) return [];
@@ -439,6 +443,21 @@ App.register({
                          if (days < b[1]) lines.push(`(blending from the short-term model until day ${b[1]})`);
                          return lines;
                        } } } } } });
+    }
+
+    // writes the chart's hover details into readEl (Chart.js external tooltip); keeps the last date shown
+    function readout(tt) {
+      if (!tt || !tt.dataPoints || !tt.dataPoints.length || tt.opacity === 0) return;
+      const rows = tt.dataPoints.map((p, i) => {
+        const c = (tt.labelColors || [])[i] || {};
+        const sw = h("span", { class: "sw", style: { background: c.backgroundColor || "transparent", borderColor: c.borderColor || "currentColor" } });
+        return h("span", { class: "item" }, sw, `${p.dataset.label}: `, h("b", {}, fmt.num(p.raw.y, 1)));
+      });
+      const extra = (tt.afterBody || []).filter((x) => String(x).trim());
+      readEl.innerHTML = "";
+      readEl.appendChild(h("div", { class: "title" }, (tt.title || [])[0] || ""));
+      readEl.appendChild(h("div", { class: "items" }, ...rows));
+      if (extra.length) readEl.appendChild(h("div", { class: "why" }, extra.join(" ")));
     }
 
     function drawAnnual(m) {

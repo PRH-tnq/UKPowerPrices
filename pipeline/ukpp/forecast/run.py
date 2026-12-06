@@ -237,11 +237,14 @@ def run(cfg, lake, end: date | None = None, demand_growth: float | None = None) 
                                      "storage_gw": (caps["storage"].values / 1000) if "storage" in caps else np.nan,
                                      "surplus_share": surplus.reindex(months).values,
                                      "lowcarbon_served": served.reindex(months).values}))
-        month_of = days.to_period("M").to_timestamp()
         fac = wk.reindex(days.dayofweek).values
-        long_q = {q: mq[q].reindex(month_of).values * fac for q in mq}
+        # monthly levels joined smoothly from mid-month to mid-month (not in steps at each month start)
+        def daily(m: pd.Series) -> np.ndarray:
+            mid = pd.Series(m.values, index=m.index + pd.Timedelta(days=14))
+            return mid.reindex(mid.index.union(days)).interpolate(method="time").ffill().bfill().reindex(days).values
+        long_q = {q: daily(mq[q]) * fac for q in mq}
         # PESTEL on the long-term part: shift the centre, widen the band in quadrature
-        a, u, d = (x.reindex(month_of).values for x in (adj, up, dn))
+        a, u, d = (daily(x) for x in (adj, up, dn))
         c50 = long_q["p50"] + a
         long_q = {"p50": c50, "p90": c50 + np.sqrt((long_q["p90"] - long_q["p50"]) ** 2 + u ** 2),
                   "p10": c50 - np.sqrt((long_q["p50"] - long_q["p10"]) ** 2 + d ** 2)}

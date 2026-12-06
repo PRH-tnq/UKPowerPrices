@@ -400,3 +400,14 @@ tr.detail td { background: var(--surface-2); }
   .busy-spin { animation-duration: 2.4s; }
 }
 @media print { .busy { display: none; } }
+
+/* forecast chart: hover details in a panel below the chart instead of a pop-up over the lines */
+.chart-readout { min-height: 64px; margin: 6px 0 4px; padding: 8px 10px; border: 1px solid var(--line, #d0d5dd);
+  border-radius: 8px; font-size: 0.86rem; line-height: 1.45; }
+.chart-readout .title { font-weight: 600; margin-bottom: 2px; }
+.chart-readout .items { display: flex; flex-wrap: wrap; gap: 2px 16px; }
+.chart-readout .item { white-space: nowrap; }
+.chart-readout .sw { display: inline-block; width: 10px; height: 10px; border: 2px solid; border-radius: 2px;
+  margin-right: 5px; vertical-align: -1px; }
+.chart-readout .why { margin-top: 4px; color: var(--muted, #667085); }
+@media print { .chart-readout { display: none; } }
