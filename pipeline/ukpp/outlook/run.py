@@ -239,6 +239,12 @@ def run(cfg, lake, force: bool = False) -> dict:
         log.warning("reminders: %s", e)
         meta["reminders"] = []
     (out_dir / "meta.json").write_text(json.dumps(meta, indent=1, default=str), encoding="utf-8")
+    # outside forecasters' past editions against outturn, beside UKPP's model on the same date (outlook/accuracy.py)
+    try:
+        from . import accuracy as ACC
+        ACC.write(lake, ACC.build(lake, store.read(), defl))
+    except Exception as e:                       # never stop the outlook over this
+        log.warning("outlook accuracy: %s", str(e)[:200])
     st = lake.state()
     st["outlook_pending"] = True
     lake.save_state(st)

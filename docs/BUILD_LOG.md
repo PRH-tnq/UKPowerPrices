@@ -1,5 +1,18 @@
 # Build log
 
+## Third-party files and accuracy against outside forecasters (8 Dec 2026)
+
+* Importer: quarterly editions ("Aurora ... Q4 2026 update", file "Aurora_Q4_26_...") now date to the quarter's
+  first month; Cornwall Insight's Business Energy Cost workbook is read (its "Q3 2026 Renewables & Power Market
+  Forecast" baseload block, real 2025-26, financial years turned into calendar years: Y = 1/4 FY(Y-1) + 3/4 FY(Y)).
+  PARSER_VERSION 3 re-reads every file once.
+* Accuracy against outside forecasters (`outlook/accuracy.py`, table `outlook_accuracy`, migration 014): each
+  edition's forecasts for periods that began after it and have finished, against actual prices and UKPP's model
+  refitted on the months known on the same date (no market input), in real money of the current year. On the
+  Forecast page's "How accurate has it been?" chart, one option per forecaster ("vs Aurora", ...). First results:
+  Aurora Jul 2025, 16 months: average miss GBP 28.5/MWh (too low by 22.7), UKPP's model 26.1 (too low by 17.9);
+  Bloomberg forwards Oct 2025, 13 months: 34.8 against 30.5. Cornwall Insight's annual figures count from Jan 2027.
+
 ## Claude models: Haiku 5.5 and Sonnet 5.5 (8 Dec 2026)
 
 * News labelling and PESTEL mapping move from Claude Haiku 4.5 to Haiku 5.5 (`claude-haiku-5-5`), PESTEL scoring

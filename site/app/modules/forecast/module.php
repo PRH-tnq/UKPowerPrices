@@ -43,6 +43,11 @@ return [
                 $hits = Db::all('SELECT h, as_of, target_date, p10, p50, p90, actual, naive FROM forecast_hit
                                  WHERE target_date >= DATE_SUB(CURDATE(), INTERVAL 400 DAY) ORDER BY h, target_date');
             } catch (\Throwable $e) { $hits = []; }
+            // outside forecasters' editions scored against outturn, beside UKPP's model on the same date
+            try {
+                $accuracy = Db::all('SELECT provider, vintage, period_start, granularity, months_ahead, forecast, ukpp, actual, ref_year
+                                     FROM outlook_accuracy ORDER BY provider, vintage, period_start');
+            } catch (\Throwable $e) { $accuracy = []; }
             return ['run' => ['id' => (int)$run['id'], 'started_at' => $run['started_at'], 'summary' => $run['summary'],
                               'as_of' => $p['as_of'] ?? null, 'demand_growth' => $p['demand_growth'] ?? null,
                               'blend_days' => $p['blend_days'] ?? null, 'fundamentals' => $p['fundamentals'] ?? null,
@@ -55,7 +60,7 @@ return [
                               'gas_anchor' => $p['gas_anchor'] ?? null, 'carbon' => $p['carbon'] ?? null,
                               'demand' => $p['demand'] ?? null, 'weather_forecast' => $p['weather_forecast'] ?? null],
                     'range' => $range, 'skill' => $skill, 'runs' => $runs, 'scenarios' => $scenarios, 'ledger' => $ledger,
-                    'hits' => $hits];
+                    'hits' => $hits, 'accuracy' => $accuracy];
         },
 
         // ONS CPI by month and the money year of the model, for the real / nominal switch (App.money).

@@ -552,7 +552,8 @@ App.register({
     // last 30 scored days against the error the out-of-sample test expects for the same horizon
     function drawHits() {
       const H = latest.hits || [];
-      if (!H.length) return;
+      const ACC = latest.accuracy || [];                 // outside forecasters' editions scored against outturn
+      if (!H.length && !ACC.length) return;
       skillEl.appendChild(h("h3", {}, "Published forecasts against outcomes"));
       const exp = {};
       (latest.skill || []).filter((r) => r.model === "short").forEach((r) => { exp[+r.horizon_days] = +r.mae; });
@@ -569,13 +570,22 @@ App.register({
         skillEl.appendChild(h("p", { class: "note" + (bad.length ? " warn" : "") },
           (bad.length ? "Drift warning: recent forecasts have been less accurate than testing suggests. " : "Recent accuracy is in line with testing. ") + txt + ". GBP/MWh."));
       }
-      const pick = { hz: 1 };
+      const provs = [...new Set(ACC.map((r) => r.provider))];
+      const opts = (H.length ? [[1, "1 day ahead"], [7, "7 days"], [30, "30 days"]] : [])
+        .concat(provs.map((p) => ["p:" + p, "vs " + p.replace(/ forwards$/, " forwards")]));
+      const pick = { hz: opts[0][0] };
       const box = h("div", { class: "chart-box", style: { height: "300px" } });
+      const note = h("p", { class: "note" });
+      const ink = App.cssVar("--ink") || "#222";
+      const mae = (rows, k) => rows.reduce((a, r) => a + Math.abs(r[k] - r.actual), 0) / rows.length;
+      const bias = (rows, k) => rows.reduce((a, r) => a + (r[k] - r.actual), 0) / rows.length;
       const draw = () => {
+        if (String(pick.hz).startsWith("p:")) return drawProvider(String(pick.hz).slice(2));
         const x = H.filter((r) => +r.h === pick.hz);
+        note.textContent = "Each point is the forecast this system published that many days before the date, beside the price that day, in the forecast's own money. Prices are dated by delivery day.";
         App.chart(box, { type: "line", ariaLabel: "Published forecasts against actual prices",
           data: { datasets: [
-            { label: "Actual", data: x.map((r) => ({ x: r.target_date, y: r.actual })), borderColor: App.cssVar("--ink") || "#222", borderWidth: 1.6, pointRadius: 0 },
+            { label: "Actual", data: x.map((r) => ({ x: r.target_date, y: r.actual })), borderColor: ink, borderWidth: 1.6, pointRadius: 0 },
             { label: `Forecast ${pick.hz} day${pick.hz > 1 ? "s" : ""} ahead`, data: x.map((r) => ({ x: r.target_date, y: r.p50 })), borderColor: App.PALETTE[0], borderWidth: 1.6, pointRadius: 0 },
             { label: "10-90% band", data: x.map((r) => ({ x: r.target_date, y: r.p90 })), borderColor: "transparent", backgroundColor: App.PALETTE[0] + "22", pointRadius: 0, fill: "+1" },
             { label: "_low", data: x.map((r) => ({ x: r.target_date, y: r.p10 })), borderColor: "transparent", pointRadius: 0, fill: false }] },
@@ -583,10 +593,40 @@ App.register({
             plugins: { legend: { labels: { filter: (i) => !String(i.text).startsWith("_") } },
                        tooltip: { filter: (i) => !String(i.dataset.label).startsWith("_"), callbacks: { label: (c) => `${c.dataset.label}: ${fmt.num(c.parsed.y, 1)}` } } } } });
       };
-      skillEl.appendChild(h("div", { class: "field" }, App.seg([[1, "1 day ahead"], [7, "7 days"], [30, "30 days"]], pick.hz, (v) => { pick.hz = +v; draw(); })));
+      // an outside forecaster: each edition's forecasts for periods that have since finished, beside the actual
+      // price and UKPP's model as it would have forecast on the same date (pipeline: outlook/accuracy.py)
+      const drawProvider = (prov) => {
+        const rows = ACC.filter((r) => r.provider === prov).map((r) => ({ ...r, forecast: +r.forecast, ukpp: r.ukpp === null ? null : +r.ukpp, actual: +r.actual }));
+        const eds = [...new Set(rows.map((r) => String(r.vintage).slice(0, 10)))].sort();
+        const both = rows.filter((r) => r.ukpp !== null && !isNaN(r.ukpp));
+        const ry = rows.length ? rows[0].ref_year : "";
+        const dsets = [];
+        const actual = new Map();
+        rows.forEach((r) => actual.set(String(r.period_start).slice(0, 10), r.actual));
+        const xs = [...actual.keys()].sort();
+        dsets.push({ label: "Actual", data: xs.map((d) => ({ x: d, y: actual.get(d) })), borderColor: ink, borderWidth: 1.8, pointRadius: 2 });
+        eds.forEach((v, i) => {
+          const e = rows.filter((r) => String(r.vintage).slice(0, 10) === v).sort((a, b) => String(a.period_start).localeCompare(String(b.period_start)));
+          const when = new Date(v + "T00:00:00Z").toLocaleDateString("en-GB", { month: "short", year: "numeric", timeZone: "UTC" });
+          dsets.push({ label: `${prov} (${when} edition)`, data: e.map((r) => ({ x: String(r.period_start).slice(0, 10), y: r.forecast })),
+            borderColor: App.PALETTE[(1 + i) % App.PALETTE.length], borderWidth: 1.6, pointRadius: 2 });
+          dsets.push({ label: `UKPP model on the same date (${when})`, data: e.filter((r) => r.ukpp !== null).map((r) => ({ x: String(r.period_start).slice(0, 10), y: r.ukpp })),
+            borderColor: App.PALETTE[0], borderDash: [5, 4], borderWidth: 1.6, pointRadius: 2 });
+        });
+        note.textContent = rows.length
+          ? `${prov}: ${rows.length} forecast period${rows.length > 1 ? "s" : ""} scored so far, from ${eds.length} edition${eds.length > 1 ? "s" : ""}. `
+            + `Average miss ${fmt.num(mae(rows, "forecast"), 1)} GBP/MWh (${bias(rows, "forecast") >= 0 ? "too high" : "too low"} by ${fmt.num(Math.abs(bias(rows, "forecast")), 1)} on average)`
+            + (both.length ? `; UKPP's model, forecasting on the same dates with only the data known then, ${fmt.num(mae(both, "ukpp"), 1)} (${bias(both, "ukpp") >= 0 ? "too high" : "too low"} by ${fmt.num(Math.abs(bias(both, "ukpp")), 1)}).` : ".")
+            + ` Real ${ry} money. A period counts once it has finished, and only if it began after the edition came out; annual forecasts count once the whole year is over. UKPP's model here is its long-term model refitted on the months known at the time, without market prices.`
+          : "";
+        App.chart(box, { type: "line", ariaLabel: `${prov} forecasts against actual prices`, data: { datasets: dsets },
+          options: { interaction: { mode: "index", intersect: false }, scales: { x: App.timeScale(), y: { title: { display: true, text: `GBP/MWh (${ry} money)` } } },
+            plugins: { tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${fmt.num(c.parsed.y, 1)}` } } } } });
+      };
+      skillEl.appendChild(h("div", { class: "field" }, App.seg(opts, pick.hz, (v) => { pick.hz = isNaN(+v) ? v : +v; draw(); })));
       skillEl.appendChild(box);
+      skillEl.appendChild(note);
       draw();
-      skillEl.appendChild(h("p", { class: "note" }, "Each point is the forecast this system published that many days before the date, beside the price that day, in the forecast's own money. Prices are dated by delivery day."));
     }
 
     async function drawNews() {
