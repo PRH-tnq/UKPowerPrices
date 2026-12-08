@@ -167,7 +167,7 @@ def run(cfg, lake, items: list[dict], window_days: int = 400, limit: int | None 
     def one(batch):
         for attempt in range(3):
             try:
-                msg = client.messages.create(model=model, max_tokens=4000, system=system,
+                msg = client.messages.create(model=model, max_tokens=8000, system=system,
                                              messages=[{"role": "user", "content": _prompt(batch)}])
                 usage["in"] += msg.usage.input_tokens
                 usage["out"] += msg.usage.output_tokens

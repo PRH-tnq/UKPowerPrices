@@ -94,8 +94,9 @@ def _parse(text: str, rows: pd.DataFrame, model: str) -> pd.DataFrame:
     return pd.DataFrame(out)
 
 
-def label(cfg, store: NewsStore, limit: int | None = None, since=None, workers: int = 4, dry_run: bool = False) -> int:
-    todo = store.unlabelled(since=since)
+def label(cfg, store: NewsStore, limit: int | None = None, since=None, workers: int = 4, dry_run: bool = False,
+          rows: pd.DataFrame | None = None) -> int:
+    todo = store.unlabelled(since=since) if rows is None else rows   # `rows`: relabel these (relabel())
     if limit:
         todo = todo.head(limit)
     n_batches = (len(todo) + BATCH - 1) // BATCH
@@ -115,12 +116,17 @@ def label(cfg, store: NewsStore, limit: int | None = None, since=None, workers: 
     def one(batch: pd.DataFrame):
         for attempt in range(3):
             try:
-                msg = client.messages.create(model=model, max_tokens=4000, system=SYSTEM,
+                # 8,000: Haiku 5.5 writes longer reasons than 4.5, and a reply cut off at the limit cannot be read
+                msg = client.messages.create(model=model, max_tokens=8000, system=SYSTEM,
                                              messages=[{"role": "user", "content": _prompt(batch)}])
                 text = "".join(b.text for b in msg.content if getattr(b, "type", "") == "text")
                 usage["in"] += msg.usage.input_tokens
                 usage["out"] += msg.usage.output_tokens
-                return _parse(text, batch, model)
+                out = _parse(text, batch, model)
+                if len(out) < len(batch):
+                    log.warning("news labels: %d of %d articles came back (stop reason %s); the rest are retried next run",
+                                len(out), len(batch), getattr(msg, "stop_reason", "?"))
+                return out
             except anthropic.AuthenticationError:
                 raise
             except Exception as e:
@@ -145,3 +151,18 @@ def label(cfg, store: NewsStore, limit: int | None = None, since=None, workers: 
     cost = cost_usd(model, usage)
     log.info("news labels: done, %d labelled, %d input + %d output tokens, about $%.2f", done, usage["in"], usage["out"], cost)
     return done
+
+
+def relabel(cfg, store: NewsStore, dry_run: bool = False, limit: int | None = None) -> int:
+    """Relabel every article whose label came from another model than [news] label_model, so all labels (and the
+    news features built from them) come from one model. Used when the labelling model changes."""
+    model = cfg.get("news", "label_model", default="claude-haiku-5-5")
+    lab = store.labelled()
+    rows = lab[lab["model"] != model].drop(columns=[c for c in lab.columns if c in
+                                                   ("model", "category", "direction", "magnitude", "confidence",
+                                                    "relevance", "horizon", "reasoning", "labelled_at")])
+    rows = rows.sort_values("pub_date", ascending=False)
+    if limit:
+        rows = rows.head(limit)
+    log.info("news labels: relabelling %d articles labelled by other models with %s", len(rows), model)
+    return label(cfg, store, rows=rows.reset_index(drop=True), dry_run=dry_run)

@@ -34,7 +34,7 @@ import pandas as pd
 
 from ..runlog import log
 
-PARSER_VERSION = 2          # 2: consultants' gas and carbon assumptions are imported too
+PARSER_VERSION = 3          # 2: consultants' gas and carbon assumptions; 3: quarterly editions, CI Business Energy Cost file
 COLUMNS = ["provider", "vintage", "scenario", "period_start", "granularity", "value", "basis", "source_file",
            "file_hash"]
 TEMPLATE_COLUMNS = ["provider", "vintage", "basis", "scenario", "period", "value"]
@@ -51,12 +51,17 @@ def _sha1(path: Path) -> str:
 
 
 def _month_year(text: str) -> date | None:
-    """'July 2025 update', 'October 2025', 'Jul25', '202510' -> first of that month."""
+    """'July 2025 update', 'October 2025', 'Jul25', '202510' -> first of that month; 'Q4 2026', 'Q4_26' -> first
+    month of that quarter (Aurora and Cornwall Insight name quarterly editions this way)."""
     t = text.lower()
     m = re.search(r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[\s_\-]*'?(\d{4}|\d{2})(?!\d)", t)
     if m:
         y = int(m.group(2))
         return date(y + 2000 if y < 100 else y, MONTHS[m.group(1)], 1)
+    m = re.search(r"(?<![a-z0-9])q([1-4])[\s_\-]*'?(20\d{2}|\d{2})(?!\d)", t)
+    if m:
+        y = int(m.group(2))
+        return date(y + 2000 if y < 100 else y, 3 * int(m.group(1)) - 2, 1)
     m = re.search(r"(20\d{2})[\-_]?(0[1-9]|1[0-2])(?!\d)", t)
     if m:
         return date(int(m.group(1)), int(m.group(2)), 1)
@@ -235,6 +240,65 @@ def _ci_block(wb, title: str) -> list[tuple[str, date, float]]:
     return out
 
 
+# ----------------------------------------------------------------- Cornwall Insight Business Energy Cost forecast
+def _is_ci_bec(wb) -> bool:
+    """Cornwall Insight's Business Energy Cost (BEC) workbook: a bill calculator that carries their quarterly
+    Renewables & Power Market Forecast baseload prices on its 'Wholesale Price (Control Sheet)'."""
+    if "Wholesale Price (Control Sheet)" not in wb.sheetnames:
+        return False
+    for r in wb["Wholesale Price (Control Sheet)"].iter_rows(max_row=40, values_only=True):
+        if any(isinstance(v, str) and "cornwall insight" in v.lower() and "forecast" in v.lower() for v in r):
+            return True
+    return False
+
+
+def _fy_start(v) -> int | None:
+    m = re.fullmatch(r"\s*(20\d{2})\s*[-/]\s*(\d{2})\s*", str(v))
+    return int(m.group(1)) if m and (int(m.group(1)) + 1) % 100 == int(m.group(2)) else None
+
+
+def parse_ci_bec(wb, path, digest) -> pd.DataFrame:
+    """The real-terms 'Baseload electricity price forecasts' block (Central / High / Low by financial year, April to
+    March). Financial years become calendar years: year Y = 1/4 of FY (Y-1)-Y plus 3/4 of FY Y-(Y+1). The edition
+    is the forecast's quarter ('Cornwall Insight Q3 2026 Renewables & Power Market Forecast' -> July 2026)."""
+    vintage, basis, years, fy = None, None, None, {}
+    in_block = False
+    for r in wb["Wholesale Price (Control Sheet)"].iter_rows(max_row=60, values_only=True):
+        r = list(r)
+        texts = [v for v in r if isinstance(v, str)]
+        if vintage is None:
+            for v in texts:
+                if "cornwall insight" in v.lower() and "forecast" in v.lower():
+                    vintage = _month_year(v)
+        head = next((v for v in texts if v.lower().startswith("baseload electricity price forecast")), None)
+        if head is not None:
+            if fy:                                            # the nominal block follows the real one: stop
+                break
+            m = re.search(r"(\d{4})\s*-\s*(\d{2})\s*real", head, re.I)
+            if m:
+                basis, in_block = f"real:FY{m.group(1)}", True
+                years = {i: _fy_start(v) for i, v in enumerate(r) if _fy_start(v)}
+            continue
+        if in_block:
+            lab = next((v.strip() for v in texts if v.strip() in ("Central", "High", "Low")), None)
+            if lab is None:
+                if fy:
+                    break
+                continue
+            for i, y in (years or {}).items():
+                if i < len(r) and _num(r[i]) is not None:
+                    fy[(lab.lower(), y)] = _num(r[i])
+    rows = []
+    for sc in ("central", "high", "low"):
+        ys = sorted(y for s, y in fy if s == sc)
+        for y in ys[1:]:
+            if (sc, y - 1) in fy:
+                rows.append((sc, date(y, 1, 1), "A", 0.25 * fy[(sc, y - 1)] + 0.75 * fy[(sc, y)]))
+    if vintage is None:
+        vintage = _month_year(Path(path).name) or date.fromtimestamp(Path(path).stat().st_mtime).replace(day=1)
+    return _frame("Cornwall Insight", vintage, basis or "nominal", rows, path, digest)
+
+
 # --------------------------------------------------------------------------------------------- Bloomberg
 def _is_bloomberg(wb) -> bool:
     if "VALUES" not in wb.sheetnames:
@@ -286,7 +350,7 @@ def parse_template(path, digest) -> pd.DataFrame:
     return pd.concat(out, ignore_index=True) if out else pd.DataFrame(columns=COLUMNS)
 
 
-PARSERS = [(_is_aurora, parse_aurora), (_is_ci, parse_ci), (_is_bloomberg, parse_bloomberg)]
+PARSERS = [(_is_aurora, parse_aurora), (_is_ci, parse_ci), (_is_ci_bec, parse_ci_bec), (_is_bloomberg, parse_bloomberg)]
 
 
 def parse_file(path: str | Path) -> pd.DataFrame | None:

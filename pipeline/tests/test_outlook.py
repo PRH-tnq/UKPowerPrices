@@ -94,7 +94,30 @@ def test_third_party(tmp: Path):
     assert new2.empty, "unchanged files must not be re-read"
     TP.import_dir(tmp, store, {}, force=True)
     assert len(store.read()) == len(new), "re-importing the same edition must replace, not duplicate"
-    print("[ok] third-party importers: Aurora, Cornwall Insight, Bloomberg, CSV template; editions kept once")
+    # quarterly editions (Aurora "Q4 2026 update", file "Aurora_Q4_26_...") date to the quarter's first month
+    assert TP._month_year("Aurora Q4 2026 update") == pd.Timestamp("2026-10-01").date()
+    assert TP._month_year("Aurora_Q4_26_GBR_Power") == pd.Timestamp("2026-10-01").date()
+    assert TP._month_year("Aurora_Jul25_GBR") == pd.Timestamp("2025-07-01").date()
+    # Cornwall Insight's Business Energy Cost workbook: the real-terms financial-year block, as calendar years
+    import openpyxl
+    wb = openpyxl.Workbook(); ws = wb.active; ws.title = "Wholesale Price (Control Sheet)"
+    fys = ["2025-26", "2026-27", "2027-28"]
+    ws.append([None, "Cornwall Insight Q3 2026 Renewables & Power Market Forecast (£/MWh)"])
+    ws.append([None, "Baseload electricity price forecasts - £/MWh (2025-26 Real)"] + fys)
+    for lab, vals in (("Central", [80, 100, 60]), ("High", [90, 110, 70]), ("Low", [70, 90, 50])):
+        ws.append([None, lab] + vals)
+    ws.append([])
+    ws.append([None, "Baseload electricity price forecasts - £/MWh (Nominal)"] + fys)
+    ws.append([None, "Central", 999, 999, 999])
+    wb.save(tmp / "CI Business Energy Cost Forecast.xlsx")
+    e = TP.parse_file(tmp / "CI Business Energy Cost Forecast.xlsx")
+    ec = e.pivot_table(index="period_start", columns="scenario", values="value")
+    assert e["provider"].iloc[0] == "Cornwall Insight" and e["basis"].iloc[0] == "real:FY2025"
+    assert str(e["vintage"].iloc[0]) == "2026-07-01" and list(ec.index.map(lambda d: d.year)) == [2026, 2027]
+    assert ec.loc[pd.Timestamp("2026-01-01").date(), "central"] == 0.25 * 80 + 0.75 * 100     # 95, not the nominal 999
+    assert ec.loc[pd.Timestamp("2027-01-01").date(), "low"] == 0.25 * 90 + 0.75 * 50
+    print("[ok] third-party importers: Aurora, Cornwall Insight (databook and Business Energy Cost), Bloomberg, CSV "
+          "template; quarterly editions; editions kept once")
 
 
 def test_synthesis():

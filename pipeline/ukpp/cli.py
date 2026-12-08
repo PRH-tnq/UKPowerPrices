@@ -309,6 +309,8 @@ def cmd_news(args):
                 if since is not None and first is not None:
                     since = min(since, first)
             j["rows"] += label.label(cfg, store, limit=args.limit, since=since)
+            if getattr(args, "relabel", False):
+                j["rows"] += label.relabel(cfg, store, limit=args.limit)
     with runlog.job("news_features", sid) as j:
         j["rows"] += features.build(lake)
     lake.save_series_defs()
@@ -550,6 +552,8 @@ def main(argv=None):
     p.add_argument("--label-all", action="store_true", help="label every unlabelled article (first run)")
     p.add_argument("--limit", type=int, help="label at most this many articles")
     p.add_argument("--dry-run", action="store_true", help="collect and show the labelling cost; no API calls")
+    p.add_argument("--relabel", action="store_true",
+                   help="relabel every article labelled by another model than [news] label_model (after a model change)")
     p.set_defaults(fn=cmd_news)
     p = sp.add_parser("refresh", help="update every feed, news and the forecast, then sync (the portal button)")
     p.add_argument("--with-correlate", action="store_true", help="also re-run the correlation scan (about 4 minutes)")
