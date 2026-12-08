@@ -130,10 +130,49 @@
 
   const charts = new Set();
   /** Create a chart inside container; destroyed automatically on route change. */
+  /** Hover details in a panel below a chart instead of a pop-up over it, so the lines stay visible. Turns off the
+   *  chart's own tooltip and writes the same content (title, each series' label line with its colour, footer) into
+   *  `panel` (a new one when not given). Charts that set their own `external` handler or turn the tooltip off are
+   *  left as they are. Returns the panel, or null when nothing was changed. */
+  function readout(config, panel) {
+    const o = config.options = config.options || {};
+    const pl = o.plugins = o.plugins || {};
+    const t = pl.tooltip = pl.tooltip || {};
+    if (t.external || t.enabled === false) return null;
+    panel = panel || h("div", { class: "chart-readout", "aria-live": "polite" });
+    if (!panel.childNodes.length) panel.appendChild(h("span", { class: "muted" }, "Hover over the chart for the values."));
+    t.enabled = false;
+    t.external = (ctx) => {
+      const tt = ctx.tooltip;
+      if (!tt || tt.opacity === 0 || !(tt.body || []).length) return;      // keep the last values shown
+      panel.innerHTML = "";
+      const title = (tt.title || []).join(" ");
+      if (title) panel.appendChild(h("div", { class: "title" }, title));
+      const items = tt.body.map((b, i) => {
+        const c = (tt.labelColors || [])[i] || {};
+        const line = [...(b.before || []), ...(b.lines || []), ...(b.after || [])].join(" ");
+        return h("span", { class: "item" }, h("span", { class: "sw", style: { background: c.backgroundColor || "transparent",
+          borderColor: c.borderColor || "currentColor" } }), line);
+      }).filter((x) => x.textContent.trim());
+      panel.appendChild(h("div", { class: "items" }, ...items));
+      const extra = [...(tt.beforeBody || []), ...(tt.afterBody || []), ...(tt.footer || [])].filter((x) => String(x).trim());
+      if (extra.length) panel.appendChild(h("div", { class: "why" }, extra.join(" ")));
+    };
+    return panel;
+  }
+
   function chart(container, config) {
     container.innerHTML = "";
     const canvas = h("canvas", { role: "img", "aria-label": config.ariaLabel || "chart" });
     container.appendChild(canvas);
+    // one hover panel per chart container, placed just after it and reused when the chart is redrawn
+    const keep = container._readout && container._readout.isConnected ? container._readout : null;
+    const panel = readout(config, keep);
+    if (panel && !keep) {
+      container._readout = panel;
+      const place = () => container.parentNode && container.after(panel);
+      container.parentNode ? place() : requestAnimationFrame(place);
+    }
     const c = new Chart(canvas, config);
     charts.add(c);
     return c;
@@ -573,7 +612,7 @@
     .replace(new RegExp(String.raw`\b` + IDS + String.raw`\b`, "gi"), (m) => m[0] === m[0].toUpperCase() ? "Recent news" : "recent news")
     .replace(/\s+([,.;:)])/g, "$1").replace(/\s{2,}/g, " ").trim();
 
-  window.App = { BOOT, cleanText, h, $, debounce, fmt, api, chart, timeScale, smoothSteps, SMOOTH_WIN, smoothLine, zoomOpts, PALETTE, TECH_COLORS, cssVar, chartDefaults,
+  window.App = { BOOT, cleanText, h, $, debounce, fmt, api, chart, timeScale, readout, smoothSteps, SMOOTH_WIN, smoothLine, zoomOpts, PALETTE, TECH_COLORS, cssVar, chartDefaults,
                  seriesPicker, seg, select, rbar, rval, drawer, loading, errorBox, empty, downloadCSV,
                  register, route, go, setParams, parseHash, icon, meta, modules, refreshButton, remindersBox, apiPost, money, snapshotButton,
                  helpFor };

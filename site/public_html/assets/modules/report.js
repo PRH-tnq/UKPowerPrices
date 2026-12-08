@@ -52,8 +52,9 @@ App.register({
         ax.grid = Object.assign({ color: LINE }, ax.grid || {});
         if (ax.title) ax.title = Object.assign({ color: MUTED, font: { size: 10 } }, ax.title);
       }
+      const panel = App.readout(cfg);                     // hover details below the chart (hidden when printed)
       requestAnimationFrame(() => charts.push(new Chart(cv, cfg)));
-      return box;
+      return panel ? h("div", {}, box, panel) : box;
     }
     const tbl = (head, rows, cls = "") => h("table", { class: "rtable " + cls },
       h("thead", {}, h("tr", {}, ...head.map((x, i) => h("th", { class: i ? "num" : "" }, x)))),

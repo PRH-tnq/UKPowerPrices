@@ -35,7 +35,7 @@ nyt = ""
 # The OilForecast project: its news archive (data/news_raw.csv) is imported on every run, and its .env
 # supplies API keys not set above.
 oilforecast_dir = "C:/Projects/OilForecast"
-label_model = "claude-haiku-4-5"
+label_model = "claude-haiku-5-5"
 
 [forecast]
 horizon_years = 10            # the forecast looks this many years ahead of the last price (moves with each run)
@@ -85,7 +85,7 @@ window_days = 400
 rescore_days = 3            # re-score a category at least this often (needs an Anthropic key)
 rescore_min_articles = 3    # ... or sooner when it has this many new strong articles
 new_factor_min_articles = 3 # news-named factors join the catalogue after this many articles
-score_model = "claude-sonnet-4-5"   # scores; mapping uses [news] label_model (Haiku)
+score_model = "claude-sonnet-5-5"   # scores; mapping uses [news] label_model (Haiku)
 max_step_without_news = 3.0   # GBP/MWh a factor's score may move per rescoring without new strong evidence
 smooth_scorings = 3           # a factor's score = the average of its last this-many scorings
 

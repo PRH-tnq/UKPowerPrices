@@ -6,8 +6,8 @@ over which the effect would show. Results are saved every few batches, so an int
 where it stopped.
 
 API key: config.toml [api_keys] anthropic, else the ANTHROPIC_API_KEY environment variable, else
-OilForecast's .env. Model: config.toml [news] label_model (default claude-haiku-4-5).
-Cost: about $0.40-0.70 per 1,000 articles with Haiku 4.5 (25 per request); the run prints the actual
+OilForecast's .env. Model: config.toml [news] label_model (default claude-haiku-5-5).
+Cost: about $0.02 per 1,000 articles with Haiku 5.5 (25 per request); the run prints the actual
 spend from the token counts the API reports.
 """
 from __future__ import annotations
@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 
 import pandas as pd
 
+from ..llm_prices import cost as cost_usd
 from ..runlog import log
 from .sources import env_value
 from .store import NewsStore
@@ -58,7 +59,6 @@ SYSTEM = (
     "\nreason: one short plain-English sentence for general readers, conversational but formal. Avoid jargon, colons and semicolons. Spell out any acronym in full the first time, with the short form in brackets."
 )
 BATCH = 25
-PRICE = {"in": 1.0, "out": 5.0}          # USD per million tokens, Haiku 4.5
 
 
 def api_key(cfg) -> str:
@@ -99,7 +99,9 @@ def label(cfg, store: NewsStore, limit: int | None = None, since=None, workers: 
     if limit:
         todo = todo.head(limit)
     n_batches = (len(todo) + BATCH - 1) // BATCH
-    est = len(todo) / 1000 * 0.6
+    model = cfg.get("news", "label_model", default="claude-haiku-5-5")
+    # about 0.12 million input and 0.012 million output tokens per 1,000 articles (USD 0.60 at Haiku 4.5 prices)
+    est = cost_usd(model, {"in": 120_000, "out": 12_000}) * len(todo) / 1000
     log.info("news labels: %d articles to label in %d requests (about $%.2f)", len(todo), n_batches, est)
     if dry_run or todo.empty:
         return 0
@@ -108,7 +110,6 @@ def label(cfg, store: NewsStore, limit: int | None = None, since=None, workers: 
         raise SystemExit("No Anthropic API key: set config.toml [api_keys] anthropic (or OilForecast's .env)")
     import anthropic
     client = anthropic.Anthropic(api_key=key, max_retries=4)
-    model = cfg.get("news", "label_model", default="claude-haiku-4-5")
     usage = {"in": 0, "out": 0}
 
     def one(batch: pd.DataFrame):
@@ -139,8 +140,8 @@ def label(cfg, store: NewsStore, limit: int | None = None, since=None, workers: 
                 if pending:
                     done += store.add_labels(pd.concat(pending, ignore_index=True))
                     pending = []
-                cost = (usage["in"] * PRICE["in"] + usage["out"] * PRICE["out"]) / 1e6
+                cost = cost_usd(model, usage)
                 log.info("news labels: %d/%d requests, %d labelled, spend so far $%.2f", k, len(futs), done, cost)
-    cost = (usage["in"] * PRICE["in"] + usage["out"] * PRICE["out"]) / 1e6
+    cost = cost_usd(model, usage)
     log.info("news labels: done, %d labelled, %d input + %d output tokens, about $%.2f", done, usage["in"], usage["out"], cost)
     return done

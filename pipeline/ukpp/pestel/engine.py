@@ -43,11 +43,11 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from ..llm_prices import cost as cost_usd
 from ..runlog import log
 from . import mapping as MP
 from .catalogue import CATEGORIES, Catalogue
 
-PRICE = {"claude-sonnet": (3.0, 15.0), "claude-haiku": (1.0, 5.0), "claude-opus": (15.0, 75.0)}
 
 
 def _cfg(cfg, k, d):
@@ -400,7 +400,7 @@ def run(cfg, lake, force: bool = False) -> dict:
     if len(prev):
         prev["scored_at"] = pd.to_datetime(prev["scored_at"])
     key = api_key(cfg)
-    model = _cfg(cfg, "score_model", "claude-sonnet-4-5")
+    model = _cfg(cfg, "score_model", "claude-sonnet-5-5")
     rescore_days = float(_cfg(cfg, "rescore_days", 3))
     min_new = int(_cfg(cfg, "rescore_min_articles", 3))
     usage = {"in": 0, "out": 0}
@@ -432,7 +432,7 @@ def run(cfg, lake, force: bool = False) -> dict:
             client = anthropic.Anthropic(api_key=key, max_retries=4)
             for attempt in range(3):
                 try:
-                    use = model if attempt < 2 else cfg.get("news", "label_model", default="claude-haiku-4-5")
+                    use = model if attempt < 2 else cfg.get("news", "label_model", default="claude-haiku-5-5")
                     msg = client.messages.create(model=use, max_tokens=12000,
                                                  system=SCORE_SYSTEM.format(ref_year=as_of.year, carbon_line=_carbon_line(cfg)),
                                                  messages=[{"role": "user", "content": user}])
@@ -507,7 +507,7 @@ def run(cfg, lake, force: bool = False) -> dict:
     sc[["key", "category", "year", "lower", "likely", "upper"]].to_parquet(out / "scores.parquet", index=False)
     cy.to_parquet(out / "cat_year.parquet", index=False)
     tot.to_parquet(out / "totals.parquet", index=False)
-    cost = sum(usage[k] * v for k, v in zip(("in", "out"), next((p for n, p in PRICE.items() if model.startswith(n)), (3.0, 15.0)))) / 1e6
+    cost = cost_usd(model, usage)
     shares = tab.groupby("category")[["share", "n_items"]].first()
     t5 = tot.set_index("year")["adj"]
     summary = (f"PESTEL {as_of.date()}: {int(sel.shape[0])} factors selected from {len(items)} "

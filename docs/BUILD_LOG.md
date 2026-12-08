@@ -1,5 +1,14 @@
 # Build log
 
+## Claude models: Haiku 5.5 and Sonnet 5.5 (8 Dec 2026)
+
+* News labelling and PESTEL mapping move from Claude Haiku 4.5 to Haiku 5.5 (`claude-haiku-5-5`), PESTEL scoring
+  from Sonnet 4.5 to Sonnet 5.5 (`claude-sonnet-5-5`). Set in config `[news] label_model` / `[pestel] score_model`
+  if needed; the defaults changed in news/label.py, pestel/engine.py, pestel/mapping.py and config.example.toml.
+* Cost estimates now come from one table (`ukpp/llm_prices.py`, from Anthropic's pricing page on 8 Dec 2026):
+  Haiku 5.5 USD 0.10 / 0.50 per million input / output tokens (prompts under 100,000 tokens), Sonnet 5.5 2 / 10.
+  About USD 0.02 per 1,000 news articles labelled (was about 0.60) and roughly a third less for PESTEL scoring.
+
 ## Second round: gas level, weather years, track record, new short-term inputs (6 Dec 2026)
 
 * Long-run gas level: tested how well each way of setting it forecast gas 1-5 years ahead from every third month

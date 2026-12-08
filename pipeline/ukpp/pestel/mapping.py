@@ -2,7 +2,7 @@
 
 Every article the news labeller judged relevant to GB power (relevance >= 1) within the window is assigned to one
 catalogue factor - or to a new factor when none fits - with its likely effect on the GB wholesale price, how
-strong it is and how long it lasts. Claude does this 25 articles to a request (about $0.60 per 1,000); only
+strong it is and how long it lasts. Claude does this 25 articles to a request (about $0.02 per 1,000 with Haiku 5.5); only
 articles not yet mapped are sent. Without an API key a fixed table maps each news category to a factor.
 
 Stored in data/lake/news/pestel_map.parquet:
@@ -19,13 +19,13 @@ from pathlib import Path
 
 import pandas as pd
 
+from ..llm_prices import cost as cost_usd
 from ..runlog import log
 from .catalogue import CATEGORIES, CODE, LETTER
 
 COLS = ["uid", "item_key", "new_category", "new_name", "new_kind", "effect", "strength", "persistence_months",
         "mapped_at", "model"]
 BATCH = 25
-PRICE = {"in": 1.0, "out": 5.0}
 
 # fallback (no API key): news-label category -> catalogue factor name fragment
 FALLBACK = {
@@ -160,7 +160,7 @@ def run(cfg, lake, items: list[dict], window_days: int = 400, limit: int | None 
         return {"mapped": n, "todo": len(todo), "cost": 0.0, "method": "rules"}
     import anthropic
     client = anthropic.Anthropic(api_key=key, max_retries=4)
-    model = cfg.get("pestel", "map_model", default=cfg.get("news", "label_model", default="claude-haiku-4-5"))
+    model = cfg.get("pestel", "map_model", default=cfg.get("news", "label_model", default="claude-haiku-5-5"))
     system, keys = _system(items), {i["key"] for i in items}
     usage = {"in": 0, "out": 0}
 
@@ -180,7 +180,9 @@ def run(cfg, lake, items: list[dict], window_days: int = 400, limit: int | None 
         return pd.DataFrame(columns=COLS)
 
     batches = [todo.iloc[i:i + BATCH] for i in range(0, len(todo), BATCH)]
-    log.info("pestel: mapping %d articles to factors in %d requests (about $%.2f)", len(todo), len(batches), len(todo) / 1000 * 0.7)
+    # about 0.14 million input and 0.012 million output tokens per 1,000 articles (USD 0.70 at Haiku 4.5 prices)
+    est = cost_usd(model, {"in": 140_000, "out": 12_000}) * len(todo) / 1000
+    log.info("pestel: mapping %d articles to factors in %d requests (about $%.2f)", len(todo), len(batches), est)
     n, pending, err = 0, [], None
     with ThreadPoolExecutor(max_workers=4) as ex:
         for k, f in enumerate(as_completed([ex.submit(one, b) for b in batches]), 1):
@@ -195,7 +197,7 @@ def run(cfg, lake, items: list[dict], window_days: int = 400, limit: int | None 
                 if pending:
                     n += ms.add(pd.concat(pending, ignore_index=True))
                     pending = []
-    cost = (usage["in"] * PRICE["in"] + usage["out"] * PRICE["out"]) / 1e6
+    cost = cost_usd(model, usage)
     if err:
         left = todo[~todo["uid"].isin(set(ms.read()["uid"]))]
         nr = ms.add(fallback_map(left, items))
