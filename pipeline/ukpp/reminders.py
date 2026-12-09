@@ -9,6 +9,8 @@ Each Update (in `ukpp outlook`) works out the list and stores it with the outloo
     forwards          the newest forward curve is older than forecast.forward_max_age_days, so it does not anchor gas
     synthesis_outside the Synthesis has no current outside forecast (all older than outlook.max_age_months)
     api_keys          a free key that would add an input is missing (ENTSO-E, GIE)
+    correlate         the correlation scan is 90+ days old or new series have not been tested (analysis/staleness.py);
+                      carries a `command` to run, which the portal shows
 
 A reminder clears itself when the condition is met; nothing has to be ticked off.
 """
@@ -24,6 +26,15 @@ def collect(cfg, lake, today: date | None = None, synthesis_included: list | Non
     from .outlook.third_party import Store
     today = today or date.today()
     out = []
+    from .analysis import staleness
+    try:                                          # a broken check must not hide the other reminders
+        r = staleness.reminder(cfg, lake, today) if hasattr(cfg, "reports_dir") else None
+    except Exception as e:
+        from .runlog import log
+        log.warning("reminders: correlation check failed: %s", e)
+        r = None
+    if r:
+        out.append(r)
     r = worldbank_cmo.reminder(lake, today)
     if r:
         out.append({**r, "level": "action"})

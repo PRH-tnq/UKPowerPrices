@@ -215,7 +215,46 @@ def iea():
     print("[ok] IEA WEO: world items by scenario with history, read once, reminder each November once loaded")
 
 
+def correlate_due():
+    """Correlation scan reminder: never run, up to date, 90+ days old, new series not tested, deliberate exclusions."""
+    import json
+    from datetime import date
+
+    from ukpp import reminders
+    from ukpp.analysis import staleness as S
+    from ukpp import registry
+    from ukpp.fetchers import elexon  # noqa: F401  (defines UK.POWER.MID.PEAK)
+    registry.define_series("TEST.NEW.FEED", "Test new feed", "power_price", "EUR/MWh", "DERIVED")
+    with tempfile.TemporaryDirectory() as td:
+        lake = Lake(Path(td) / "lake")
+        days = pd.date_range("2025-01-01", periods=400, freq="D")
+        lake.write_daily(pd.DataFrame({"series_code": "OIL.BRENT", "obs_date": days.date, "value": range(400)}))
+
+        class Cfg:
+            reports_dir = Path(td) / "reports"
+
+            def get(self, *a, default=None):
+                return default
+        assert S.check(Cfg(), lake)["reasons"][0].startswith("no correlation scan"), "never run: due"
+        run = Path(td) / "reports" / "analysis" / "r1"
+        run.mkdir(parents=True)
+        meta = {"kind": "correlation_scan", "status": "ok", "started_at": "2026-12-01 10:00:00",
+                "features": ["OIL.BRENT"], "excluded": []}
+        (run / "run.json").write_text(json.dumps(meta))
+        assert S.check(Cfg(), lake, date(2026, 12, 9)) is None
+        assert "91 days old" in S.check(Cfg(), lake, date(2027, 3, 2))["reasons"][0]
+        lake.write_daily(pd.DataFrame({"series_code": "TEST.NEW.FEED", "obs_date": days.date, "value": 1.0}))
+        lake.write_daily(pd.DataFrame({"series_code": "UK.POWER.MID.PEAK", "obs_date": days.date, "value": 1.0}))
+        assert S.check(Cfg(), lake, date(2026, 12, 9))["new"] == ["TEST.NEW.FEED"], "only the new, testable series"
+        r = [x for x in reminders.collect(Cfg(), lake, date(2026, 12, 9)) if x["key"] == "correlate"][0]
+        assert r["command"] == "python -m ukpp refresh --with-correlate" and r["level"] == "action"
+        (run / "run.json").write_text(json.dumps({**meta, "excluded": ["TEST.NEW.FEED"]}))
+        assert S.check(Cfg(), lake, date(2026, 12, 9)) is None, "a series the scan left out on purpose is not new"
+    print("[ok] Correlation reminder: due when never run, 90+ days old or new series untested, with the command")
+
+
 if __name__ == "__main__":
     main()
     cmo()
     iea()
+    correlate_due()

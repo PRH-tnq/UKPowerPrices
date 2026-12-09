@@ -238,6 +238,7 @@ def _run(cfg, lake, target: str = "UK.POWER.MID.BASE", lags=None, windows=None, 
     tgt_span = panel[target].dropna().index
     sub = panel.loc[tgt_span.min():tgt_span.max(), feats]
     good = (sub.notna().sum() >= min_obs) & (sub.nunique() >= 5)
+    excluded = list(good[~good].index)      # too little data or variation; recorded so staleness.py does not flag them
     feats = list(good[good].index)
     if max_features and len(feats) > max_features:
         feats = list(sub[feats].notna().sum().sort_values(ascending=False).index[:max_features])
@@ -331,7 +332,8 @@ def _run(cfg, lake, target: str = "UK.POWER.MID.BASE", lags=None, windows=None, 
                                            "n_features": len(feats), "method": "point-in-time, causal transforms, Granger+OOS v2"}),
                 "started_at": started.strftime("%Y-%m-%d %H:%M:%S"),
                 "finished_at": datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"),
-                "status": "ok", "summary": summary[:4000]}
+                "status": "ok", "summary": summary[:4000],
+                "features": feats, "excluded": excluded}           # read by staleness.py, not synced
     (out_dir / "run.json").write_text(json.dumps(run_meta, indent=2), encoding="utf-8")
     st = lake.state()
     st.setdefault("pending_analysis", []).append(str(out_dir))

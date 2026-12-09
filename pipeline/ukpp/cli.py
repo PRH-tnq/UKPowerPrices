@@ -447,6 +447,16 @@ def cmd_refresh(args):
     warned = [x["name"] for x in st["steps"] if x["status"] == "warn"]
     st["message"] = (f"Finished with errors in: {', '.join(failed)} (details in data/reports/logs/pipeline.log)"
                      if failed else f"Updated; some jobs failed in: {', '.join(warned)}" if warned else "All feeds updated")
+    try:                                           # a plain Update leaves the correlations as they were: say when they are due
+        from .analysis import staleness
+        due = staleness.check(cfg, Lake(cfg.data_dir))
+        if due:
+            note = f"Correlations out of date ({'; '.join(due['reasons'])}). Run: {staleness.COMMAND}"
+            runlog.log.warning(note)
+            print("\n*** " + note + "\n")
+            st["message"] += ". Correlations out of date: run " + staleness.COMMAND
+    except Exception as e:
+        runlog.log.warning("refresh: correlation check failed: %s", e)
     save()
     if failed:
         sys.exit(1)

@@ -340,6 +340,17 @@
   // ------------------------------------------------------------------ reminders (things only the user can do)
   // A box listing what the last Update found needs doing: the World Bank outlook each April / October, stale
   // consultant editions, missing keys. Empty when there is nothing to do. Dismissing hides it for a day.
+  // A command to run on the PC, with a button that copies it.
+  function commandLine(cmd) {
+    const copy = h("button", { class: "btn small", type: "button", title: "Copy the command" }, "Copy");
+    copy.addEventListener("click", () => {
+      const done = (t) => { copy.textContent = t; setTimeout(() => { copy.textContent = "Copy"; }, 1500); };
+      (navigator.clipboard ? navigator.clipboard.writeText(cmd) : Promise.reject())
+        .then(() => done("Copied"), () => done("Select and copy"));
+    });
+    return h("div", { class: "cmd-line" }, h("code", {}, cmd), copy);
+  }
+
   function remindersBox() {
     const box = h("div", { class: "reminders", hidden: true, role: "region", "aria-label": "Reminders" });
     let hideUntil = 0;
@@ -349,7 +360,8 @@
       if (!list || !list.length) return;
       const act = list.filter((r) => r.level === "action"), info = list.filter((r) => r.level !== "action");
       const item = (r) => h("li", { class: r.level === "action" ? "act" : "" }, h("strong", {}, r.title + ": "), r.message,
-        r.link ? h("span", {}, " ", h("a", { href: r.link, target: "_blank", rel: "noopener" }, "Open")) : null);
+        r.link ? h("span", {}, " ", h("a", { href: r.link, target: "_blank", rel: "noopener" }, "Open")) : null,
+        r.command ? commandLine(r.command) : null);
       box.append(h("div", { class: "rem-head" }, h("strong", {}, act.length ? `To do (${list.length})` : `Notes (${list.length})`),
           h("button", { class: "btn small", type: "button", onclick: () => {
             box.hidden = true;
@@ -614,6 +626,6 @@
 
   window.App = { BOOT, cleanText, h, $, debounce, fmt, api, chart, timeScale, readout, smoothSteps, SMOOTH_WIN, smoothLine, zoomOpts, PALETTE, TECH_COLORS, cssVar, chartDefaults,
                  seriesPicker, seg, select, rbar, rval, drawer, loading, errorBox, empty, downloadCSV,
-                 register, route, go, setParams, parseHash, icon, meta, modules, refreshButton, remindersBox, apiPost, money, snapshotButton,
+                 register, route, go, setParams, parseHash, icon, meta, modules, refreshButton, remindersBox, commandLine, apiPost, money, snapshotButton,
                  helpFor };
 })();

@@ -376,6 +376,9 @@ tr.detail td { background: var(--surface-2); }
 .reminders ul { margin: 0; padding-left: 18px; font-size: 13px; }
 .reminders li { margin: 3px 0; color: var(--muted); }
 .reminders li.act { color: inherit; }
+.cmd-line { display: flex; align-items: center; gap: 8px; margin: 4px 0 2px; flex-wrap: wrap; }
+.cmd-line code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; padding: 3px 8px; border-radius: 6px;
+  background: var(--accent-soft); color: inherit; user-select: all; overflow-wrap: anywhere; }
 
 /* forecast page: run summary folded under a disclosure arrow */
 .run-details { margin-top: .5rem; }

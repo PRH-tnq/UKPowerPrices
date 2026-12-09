@@ -16,6 +16,15 @@ App.register({
         "On your PC run: python -m ukpp correlate, then python -m ukpp sync. Results appear here.")));
       return;
     }
+    // the To-do reminder for an out-of-date scan, worked out at each Update (pipeline/ukpp/analysis/staleness.py)
+    const dueBox = h("div", { class: "panel banner warn", hidden: true });
+    view.appendChild(dueBox);
+    api("overview.reminders").then((list) => {
+      const r = (list || []).find((x) => x.key === "correlate");
+      if (!r) return;
+      dueBox.append(h("strong", {}, r.title), h("p", {}, r.message), App.commandLine(r.command));
+      dueBox.hidden = false;
+    }).catch(() => {});
     const windowSel = h("label", { class: "field" }, "Period");
     const summaryEl = h("p", { class: "note" });
     const tableEl = h("div", {});
