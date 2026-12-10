@@ -46,7 +46,8 @@ App.register({
       o.responsive = true; o.maintainAspectRatio = false; o.animation = false; o.devicePixelRatio = 2;
       o.color = MUTED;
       o.plugins = o.plugins || {};
-      o.plugins.legend = Object.assign({ labels: { color: INK, boxWidth: 10, boxHeight: 10, font: { size: 10 } } }, o.plugins.legend || {});
+      const lg = o.plugins.legend || {};
+      o.plugins.legend = Object.assign({}, lg, { labels: Object.assign({ color: INK, boxWidth: 10, boxHeight: 10, font: { size: 10 } }, lg.labels || {}) });
       for (const ax of Object.values(o.scales || {})) {
         ax.ticks = Object.assign({ color: MUTED, font: { size: 10 } }, ax.ticks || {});
         ax.grid = Object.assign({ color: LINE }, ax.grid || {});
@@ -440,11 +441,12 @@ App.register({
       benchmarkTable(),
       F(`GB low-carbon capacity in the central forecast (GW, end of year) and ${hasServed ? "the share of demand it meets (December)" : "low-carbon share of generation"}`, chart(220, { type: "bar",
         data: { labels: caps.map((r) => r.m.slice(0, 4)), datasets: [
-          { label: "Wind", data: caps.map((r) => +r.wind_gw), backgroundColor: C.teal, stack: "c" },
-          { label: "Solar", data: caps.map((r) => +r.solar_gw), backgroundColor: C.gold, stack: "c" },
-          { label: "Nuclear", data: caps.map((r) => +r.nuclear_gw), backgroundColor: C.purple, stack: "c" },
-          { type: "line", label: hasServed ? "Share of demand met by low-carbon output (%, right)" : "Low-carbon share (%, right)", data: caps.map((r) => 100 * (hasServed ? +r.lowcarbon_served : +r.lowcarbon)), borderColor: INK, yAxisID: "y2", pointRadius: 2 }] },
-        options: { scales: { x: { stacked: true }, y: { stacked: true, title: { display: true, text: "GW" } },
+          { label: "Wind", order: 1, data: caps.map((r) => +r.wind_gw), backgroundColor: C.teal, stack: "c" },
+          { label: "Solar", order: 1, data: caps.map((r) => +r.solar_gw), backgroundColor: C.gold, stack: "c" },
+          { label: "Nuclear", order: 1, data: caps.map((r) => +r.nuclear_gw), backgroundColor: C.purple, stack: "c" },
+          { type: "line", label: hasServed ? "Share of demand met by low-carbon output (%, right)" : "Low-carbon share (%, right)", data: caps.map((r) => 100 * (hasServed ? +r.lowcarbon_served : +r.lowcarbon)), borderColor: INK, backgroundColor: INK, yAxisID: "y2", pointRadius: 2, order: 0 }] },   // order 0: drawn last, in front of the bars
+        options: { plugins: { legend: { labels: { sort: (a, b) => a.datasetIndex - b.datasetIndex } } },   // legend in dataset order, not drawing order
+          scales: { x: { stacked: true }, y: { stacked: true, title: { display: true, text: "GW" } },
           y2: { position: "right", min: 0, max: 100, grid: { display: false }, title: { display: true, text: "%" } } } } })),
       buildNote() ? h("p", { class: "rnote" }, buildNote()) : null));
 
@@ -457,9 +459,38 @@ App.register({
       const sh = pestel.run.meta?.shares || {};
       const score = (k, y) => { const s = pestel.scores.find((x) => x.item_key === k && +x.year === y); return s ? M.annualFromReal(+s.likely, y, pr) : NaN; };
       const top = CATS.map((c) => [c, pestel.items.filter((i) => i.category === c).slice(0, 2)]);
+      // The section's opening, in plain words from the run's figures (the pipeline's one-line summary is a log line,
+      // with shortened category names, and is not printed).
+      function pestelIntro() {
+        const meta = pestel.run.meta || {};
+        const nSel = meta.n_selected || pestel.items.length, nCat = meta.n_catalogue;
+        const byShare = CATS.filter((c) => sh[c]).sort((a, b) => sh[b].share - sh[a].share);
+        const nOf = (c) => pestel.items.filter((i) => i.category === c).length;
+        const fx = (c) => { const n = nOf(c); return `${n} factor${n === 1 ? "" : "s"}`; };
+        const lead = byShare[0];
+        const rest = byShare.slice(1).map((c) => `${c.toLowerCase()} ${n0(100 * sh[c].share)}% (${fx(c)})`);
+        const yrs = [pys[0], pys.find((y) => y === pys[0] + 3) || pys[Math.min(3, pys.length - 1)], pys[pys.length - 1]]
+          .filter((y, i, a) => a.indexOf(y) === i);
+        const eff = (y) => { const v = pestelAdj(y);
+          return !Number.isFinite(v) || Math.abs(v) < 0.5 ? `make little difference in ${y}` : v > 0 ? `add about ${gbp(v)} in ${y}` : `take about ${gbp(-v)} off in ${y}`; };
+        const nRisk = pestel.items.filter((i) => i.kind === "risk").length;
+        return [
+          p("PESTEL stands for political, economic, social, technological, environmental and legal. These are the kinds of change that "
+            + "the model's numbers cannot capture on their own, such as a new government policy, a shift in how people use energy or "
+            + "a change in the law. UKPP reviews them from the energy news, then estimates how much each one is likely to move the price."),
+          p(`The latest review, on ${fmt.date(pestel.run.as_of)}, read ${meta.n_articles ? `${n0(meta.n_articles)} news articles from the last ${meta.window_days || 400} days` : "the recent energy news"} `
+            + `and picked out the ${nSel} factors most likely to affect GB power prices${nCat ? `, from ${nCat} that it considered` : ""}. `
+            + (lead ? `Most of the news was ${lead.toLowerCase()}: ${n0(100 * sh[lead].share)}% of it, giving ${fx(lead)}. ` : "")
+            + (rest.length ? `The rest was ${rest.slice(0, -1).join(", ")}${rest.length > 1 ? " and " : ""}${rest[rest.length - 1]}.` : "")),
+          p(`Taken together, these factors ${yrs.map(eff).join(", ").replace(/, ([^,]*)$/, " and $1")} compared with the model on its own, in ${unit}. `
+            + `Figure ${figN + 1} shows how each category contributes year by year: bars above zero push the price up, bars below zero pull it down, and the black line is the overall effect. `
+            + (nRisk ? `Of the ${nSel} factors, ${nRisk} are risks rather than expected changes. They make a higher or lower price more likely, so they widen the range around the forecast, but they do not move the central figure and are not in the bars.` : ""))];
+      }
+      // stored explanations written before 10-12-2026 could be cut off mid-sentence: end them at the last full sentence
+      const fullSentences = (t) => { t = App.cleanText(t || "").trim(); if (!t || /[.!?)]$/.test(t)) return t;
+        const end = Math.max(t.lastIndexOf(". "), t.lastIndexOf("! "), t.lastIndexOf("? ")); return end > 0 ? t.slice(0, end + 1) : t + "."; };
       paper.append(section("PESTEL analysis",
-        p(`${pestel.run.summary} The shares of the news by category are ${CATS.filter((c) => sh[c]).map((c) => `${c} ${n0(100 * sh[c].share)}% (${pestel.items.filter((i) => i.category === c).length} factors)`).join(", ")}. `
-          + `The effects below are changes from the quantitative model, in ${unit}. Risk factors widen the range and do not move the central forecast. The black line is the total effect.`),
+        ...pestelIntro(),
         F("PESTEL effect on the UKPP forecast by category and year", chart(230, { type: "bar",
           data: { labels: pys.map(String), datasets: [
             // the total is drawn last and on top (lowest order), thick and with marked points, so it stays visible over the bars
@@ -467,8 +498,10 @@ App.register({
               pointRadius: 4, pointBackgroundColor: "#fff", pointBorderColor: INK, pointBorderWidth: 2, stack: "t", order: 0 },
             ...CATS.map((c) => ({ label: c, data: pys.map((y) => cyv(c, y)), backgroundColor: CATC[c], stack: "p", order: 1 }))] },
           options: { scales: { x: { stacked: true }, y: { stacked: true, title: { display: true, text: unit } } } } })),
-        T(`Leading factors in each category (effect in ${pys[0]}, ${unit})`, tbl(["Category", "Factor", "Weight", "News", `${pys[0]} effect`, "Assessment"],
-          top.flatMap(([c, its]) => its.map((i, k) => [k ? "" : c, i.name, `${n0(i.weight)}%`, n0(i.n_articles), i.kind === "risk" ? "risk (range only)" : sgn(score(i.item_key, pys[0])), h("span", { class: "small" }, App.cleanText(i.rationale || ""))])), "rtable-pestel"), "Weight: share within its category (60% news, 40% the 2025 workbook's importance).")));
+        T(`Leading factors in each category (effect in ${pys[0]}, ${unit})`, tbl(["Category", "Factor", "Weight", "News", `${pys[0]} effect`, "Why"],
+          top.flatMap(([c, its]) => its.map((i, k) => [k ? "" : c, i.name, `${n0(i.weight)}%`, n0(i.n_articles), i.kind === "risk" ? "risk (range only)" : sgn(score(i.item_key, pys[0])), h("span", { class: "small" }, fullSentences(i.rationale))])), "rtable-pestel"),
+          "Weight is how much a factor counts within its category. It comes 60% from how much it is in the news and 40% from how important the 2025 PESTEL workbook judged it. "
+          + "News is the number of articles about it. A risk widens the range of the forecast but does not change the central figure.")));
     }
 
     // ------------------------------------------------------------------ 8 scenarios

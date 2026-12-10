@@ -241,6 +241,18 @@ def clean_rationale(text) -> str:
     return re.sub(r"\s{2,}", " ", t).strip()
 
 
+def fit_rationale(text, limit: int = 600) -> str:
+    """Keep a rationale within the database column (600 characters) without cutting a sentence in half: if it is
+    too long, end it at the last full stop that fits. Until 10 Dec 2026 rationales were cut at 400 characters,
+    mid-word, and printed that way in the report."""
+    t = clean_rationale(text) if isinstance(text, str) else ""
+    if len(t) <= limit:
+        return t
+    cut = t[:limit]
+    end = max(cut.rfind(". "), cut.rfind("! "), cut.rfind("? "))
+    return cut[:end + 1] if end > limit // 3 else cut.rsplit(" ", 1)[0].rstrip(",;:") + "."
+
+
 def _parse_scores(text: str, keys: set, years, eid: dict) -> dict:
     m = re.search(r"\{.*\}", text, re.S)
     data = json.loads(m.group(0)) if m else {}
@@ -266,7 +278,7 @@ def _parse_scores(text: str, keys: set, years, eid: dict) -> dict:
         if kind == "risk":
             sc = {y: (min(lo, 0.0), 0.0, max(up, 0.0)) for y, (lo, li, up) in sc.items()}
         out[k] = {"kind": kind, "confidence": int(it.get("confidence") or 2) if str(it.get("confidence")).isdigit() else 2,
-                  "rationale": clean_rationale(str(it.get("rationale", "")))[:400], "scores": sc,
+                  "rationale": fit_rationale(str(it.get("rationale", ""))), "scores": sc,
                   "evidence": [eid[e] for e in it.get("evidence", []) if e in eid][:8]}
     return out
 
