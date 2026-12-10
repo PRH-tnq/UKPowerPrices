@@ -534,7 +534,21 @@ App.register({
       T(`GB baseload forecast by horizon (${unit})`, tbl(["Horizon", "Period", "Central", "10–90% range", "Model only", "Low gas", "High gas", "Synthesis"],
         HZ.map((x) => [`${x.k} yr`, x.label, h("strong", {}, gbp(x.p50)), `${gbp(x.p10)} to ${gbp(x.p90)}`, gbp(x.model), gbp(x.low), gbp(x.high), Number.isFinite(x.syn) ? h("strong", {}, gbp(x.syn)) : "–"]))),
       F(`Monthly forecast to ${mon(cen.length ? cen[cen.length - 1].m : firstM)} with the 12-month horizon averages`, hzChart),
-      h("ul", { class: "rlist" }, ...hzText)));
+      h("ul", { class: "rlist" }, ...hzText),
+      h("h3", {}, "Conclusions"),
+      h("p", { class: "rnote" }, "For each period: the synthesis of all models in large type, then how far UKPP's own forecast (with PESTEL) suggests the annual average could go."),
+      h("div", { class: "rkeys rconc" }, ...HZ.map((x) => {
+        const both = Number.isFinite(x.syn) && Number.isFinite(x.p50);
+        const same = both && gbp(x.p50) === gbp(x.syn);       // equal to the pound: "as high/low as" would read oddly
+        const up = both ? x.p50 > x.syn : null;
+        return h("div", {},
+          h("div", { class: "k" }, `${x.k} year${x.k > 1 ? "s" : ""}: ${x.label}`),
+          h("div", { class: "v" }, Number.isFinite(x.syn) ? gbp(x.syn) : "–", h("small", {}, " /MWh")),
+          h("div", { class: "s" }, Number.isFinite(x.syn) ? "Synthesis of all models" : "No synthesis for this period"),
+          h("div", { class: "s" }, same ? "UKPP's own forecast agrees with the synthesis:"
+            : `UKPP suggests a significant chance that this annual average could go as ${up === false ? "low" : "high"} as:`),
+          h("div", { class: "u" }, Number.isFinite(x.p50) ? gbp(x.p50) : "–", h("small", {}, " /MWh (UKPP with PESTEL)")));
+      }))));
 
     // ------------------------------------------------------------------ risks and limitations
     paper.append(section("Risks and limitations",
@@ -682,12 +696,14 @@ App.register({
           else if (cls.contains("rcap")) out.push(para(c, { st: { size: 19 }, after: 60, p: { keepNext: true } }));
           else if (cls.contains("rbrand")) out.push(textPara(c.textContent.trim().toUpperCase(), { bold: true, color: ACCENT, size: 20 }));
           else if (cls.contains("rkeys")) {
-            const cells = [...c.children].map((k) => new D.TableCell({ width: { size: Math.round(PAGE_W / 4), type: D.WidthType.DXA },
+            const nCol = c.children.length || 4;
+            const cells = [...c.children].map((k) => new D.TableCell({ width: { size: Math.round(PAGE_W / nCol), type: D.WidthType.DXA },
               margins: { top: 80, bottom: 80, left: 100, right: 100 },
               borders: { top: { style: D.BorderStyle.SINGLE, size: 18, color: ACCENT }, left: { style: D.BorderStyle.SINGLE, size: 4, color: LINEW },
                          right: { style: D.BorderStyle.SINGLE, size: 4, color: LINEW }, bottom: { style: D.BorderStyle.SINGLE, size: 4, color: LINEW } },
-              children: [...k.children].map((x) => new D.Paragraph({ children: runs(x, x.classList.contains("v") ? { b: true, size: 36 } : { size: 17, color: MUTEDW }) })) }));
-            out.push(new D.Table({ width: { size: PAGE_W, type: D.WidthType.DXA }, columnWidths: cells.map(() => Math.round(PAGE_W / 4)),
+              children: [...k.children].map((x) => new D.Paragraph({ spacing: { after: 40 }, children: runs(x, x.classList.contains("v") ? { b: true, size: 36 }
+                : x.classList.contains("u") ? { b: true, size: 26 } : { size: 17, color: MUTEDW }) })) }));
+            out.push(new D.Table({ width: { size: PAGE_W, type: D.WidthType.DXA }, columnWidths: cells.map(() => Math.round(PAGE_W / nCol)),
               rows: [new D.TableRow({ children: cells })] }), textPara(""));
           }
           else walk(c);                                     // sections and other containers

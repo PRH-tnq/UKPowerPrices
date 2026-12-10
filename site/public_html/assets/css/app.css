@@ -319,6 +319,12 @@ tr.detail td { background: var(--surface-2); }
 .rkeys .v { font-size: 24px; font-weight: 600; margin: 2px 0; }
 .rkeys .v small { font-size: 11px; font-weight: 400; color: var(--r-muted); }
 .rkeys .s { font-size: 11px; color: var(--r-muted); }
+.rconc { grid-template-columns: repeat(5, 1fr); gap: 10px; }
+.rconc > div { display: flex; flex-direction: column; gap: 2px; break-inside: avoid; }
+.rconc .v { font-size: 30px; line-height: 1.1; }
+.rconc .s + .s { margin-top: 8px; color: var(--r-ink); }
+.rconc .u { font-size: 19px; font-weight: 600; }
+.rconc .u small { font-size: 10.5px; font-weight: 400; color: var(--r-muted); }
 .rmeta { border-collapse: collapse; margin-bottom: auto; }
 .rmeta th { text-align: left; font-weight: 500; color: var(--r-muted); padding: 3px 18px 3px 0; vertical-align: top; }
 .rmeta td { padding: 3px 0; }
@@ -353,7 +359,7 @@ tr.detail td { background: var(--surface-2); }
 .rmath { font-family: "Cambria Math", Georgia, serif; font-style: italic; white-space: nowrap; }
 .rlist { margin: 0 0 10px 18px; padding: 0; }
 .rlist li { margin: 0 0 6px; }
-@media (max-width: 860px) { .report { padding: 24px 18px; } .rkeys { grid-template-columns: repeat(2, 1fr); } .rtoc { columns: 1; } }
+@media (max-width: 860px) { .report { padding: 24px 18px; } .rkeys, .rconc { grid-template-columns: repeat(2, 1fr); } .rtoc { columns: 1; } }
 
 @page { size: A4; margin: 16mm 14mm 16mm 14mm; }
 @media print {
