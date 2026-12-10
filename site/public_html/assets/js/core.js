@@ -55,8 +55,22 @@
       if (v < 1e-4) return "<0.0001";
       return v < 0.01 ? v.toExponential(1) : v.toFixed(3);
     },
-    date(s) { if (!s) return "–"; const d = new Date(s.length === 10 ? s + "T00:00:00Z" : s.replace(" ", "T") + "Z");
-      return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }); },
+    // every date in the portal is shown as dd-mm-yyyy (UK order); accepts "yyyy-mm-dd", "yyyy-mm-dd hh:mm:ss" or ISO
+    date(s) {
+      if (!s) return "–";
+      const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(s));
+      if (m) return `${m[3]}-${m[2]}-${m[1]}`;
+      const d = new Date(s);
+      if (isNaN(d)) return String(s);
+      const p2 = (n) => String(n).padStart(2, "0");
+      return `${p2(d.getUTCDate())}-${p2(d.getUTCMonth() + 1)}-${d.getUTCFullYear()}`;
+    },
+    // month-only values (CPI months, editions) as "Oct 2026"
+    month(s) {
+      if (!s) return "–";
+      const d = new Date(String(s).slice(0, 7) + "-01T00:00:00Z");
+      return isNaN(d) ? String(s) : d.toLocaleDateString("en-GB", { month: "short", year: "numeric", timeZone: "UTC" });
+    },
     label(s) { return (s || "").replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()); },
   };
 
@@ -198,7 +212,8 @@
 
   /** Standard time axis options. */
   function timeScale(unit) {
-    return { type: "time", time: { unit: unit || undefined, tooltipFormat: "d MMM yyyy" },
+    return { type: "time", time: { unit: unit || undefined, tooltipFormat: "dd-MM-yyyy",
+                                     displayFormats: { day: "dd-MM-yyyy", week: "dd-MM-yyyy" } },
              grid: { display: false }, ticks: { maxRotation: 0, autoSkipPadding: 18 } };
   }
   const zoomOpts = { zoom: { wheel: { enabled: true, modifierKey: "ctrl" }, drag: { enabled: true, modifierKey: "shift" },
@@ -623,6 +638,39 @@
     .replace(new RegExp(String.raw`\s*\((?:see\s+)?` + IDS + String.raw`\)`, "gi"), "")
     .replace(new RegExp(String.raw`\b` + IDS + String.raw`\b`, "gi"), (m) => m[0] === m[0].toUpperCase() ? "Recent news" : "recent news")
     .replace(/\s+([,.;:)])/g, "$1").replace(/\s{2,}/g, " ").trim();
+
+  // ------------------------------------------------------------------ dates shown as dd-mm-yyyy everywhere
+  // fmt.date covers the portal's own code. Text written by the pipeline (run summaries, model notes, older runs)
+  // can still carry ISO dates, so any yyyy-mm-dd in displayed text is rewritten as dd-mm-yyyy. Commands, code,
+  // inputs and links' addresses are left alone.
+  const ISO_DATE = /\b(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])\b/g;
+  const KEEP_ISO = "code, pre, script, style, textarea, input, [contenteditable], .keep-iso";
+  function ukDates(root) {
+    if (root.nodeType === 3) { fixText(root); return; }
+    if (root.nodeType !== 1 || root.closest(KEEP_ISO)) return;
+    const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let n = w.nextNode(); n; n = w.nextNode()) fixText(n);
+  }
+  function fixText(n) {
+    const v = n.nodeValue;
+    if (!v || v.length < 10 || !/\d{4}-\d{2}-\d{2}/.test(v)) return;
+    const p = n.parentElement;
+    if (p && p.closest(KEEP_ISO)) return;
+    const out = v.replace(ISO_DATE, "$3-$2-$1");
+    if (out !== v) n.nodeValue = out;
+  }
+  if (typeof MutationObserver !== "undefined") {
+    const start = () => {
+      ukDates(document.body);
+      new MutationObserver((muts) => {
+        for (const m of muts) {
+          if (m.type === "characterData") fixText(m.target);
+          else m.addedNodes.forEach(ukDates);
+        }
+      }).observe(document.body, { childList: true, subtree: true, characterData: true });
+    };
+    if (document.body) start(); else document.addEventListener("DOMContentLoaded", start);
+  }
 
   window.App = { BOOT, cleanText, h, $, debounce, fmt, api, chart, timeScale, readout, smoothSteps, SMOOTH_WIN, smoothLine, zoomOpts, PALETTE, TECH_COLORS, cssVar, chartDefaults,
                  seriesPicker, seg, select, rbar, rval, drawer, loading, errorBox, empty, downloadCSV,

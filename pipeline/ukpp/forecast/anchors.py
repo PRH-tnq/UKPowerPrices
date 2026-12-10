@@ -147,7 +147,7 @@ def gas_forward(lake, cfg, model: dict, months: pd.DatetimeIndex, lc: pd.Series,
         s = monthly_real(g[g["scenario"].isin(["forward", "central"])] if g["scenario"].isin(["forward", "central"]).any() else g)
         if s is not None and len(s):
             s = _to_gbp_mwh(s, prov, lake)
-            return {"central": s}, {"source": f"{prov} ({pd.to_datetime(g['vintage'].iloc[0]).date()})", "kind": "market",
+            return {"central": s}, {"source": f"{prov} ({pd.to_datetime(g['vintage'].iloc[0]):%d-%m-%Y})", "kind": "market",
                                     "months": len(s), "first": round(float(s.iloc[0]), 1), "last": round(float(s.iloc[-1]), 1)}
     p = _fresh(tp, as_of, max_age, gas=False)
     if len(p):
@@ -156,7 +156,7 @@ def gas_forward(lake, cfg, model: dict, months: pd.DatetimeIndex, lc: pd.Series,
             gas = F.implied_gas(model, s, lc, carbon).dropna()
             if len(gas):
                 return {"central": gas}, {"source": f"implied by {p['provider'].iloc[0]} power forwards "
-                                                     f"({pd.to_datetime(p['vintage'].iloc[0]).date()})", "kind": "market",
+                                                     f"({pd.to_datetime(p['vintage'].iloc[0]):%d-%m-%Y})", "kind": "market",
                                           "months": len(gas), "first": round(float(gas.iloc[0]), 1),
                                           "last": round(float(gas.iloc[-1]), 1)}
     fp, note = forecaster_paths(lake, cfg, "gas", months, as_of, real_year, defl)

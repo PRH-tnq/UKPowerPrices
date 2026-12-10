@@ -43,7 +43,7 @@ App.register({
         h("div", { class: "toolbar" }, h("span", { class: "muted small" }, "In the synthesis:"), togglesEl),
         chartEl,
         h("p", { class: "note" }, `Each organisation's figures are put on one basis (${MN.unit()}) with ONS CPI` +
-          (meta.cpi_to ? ` (published to ${meta.cpi_to})` : "") + `, then ${fmt.num(100 * (meta.future_inflation || 0.02), 0)}% a year. ` +
+          (meta.cpi_to ? ` (published to ${fmt.month(meta.cpi_to)})` : "") + `, then ${fmt.num(100 * (meta.future_inflation || 0.02), 0)}% a year. ` +
           "Market forward prices (Smart Energy, Bloomberg, LCCC) are money of the day and appear for whole calendar years. " +
           "PESTEL is not a separate model here: the live, news-weighted PESTEL adjusts UKPP's own forecast (PESTEL page). " +
           "The synthesis is the plain average of the ticked models; the Forecast page is unchanged.")),

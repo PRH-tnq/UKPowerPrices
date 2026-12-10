@@ -83,9 +83,16 @@ App.register({
           data: { labels: statuses.map(fmt.label), datasets: techs.map((t, i) => ({ label: (p.rows.find((r) => r.tech === t) || {}).label || t,
             backgroundColor: App.TECH_COLORS[t] || App.PALETTE[i % App.PALETTE.length],
             data: statuses.map((s) => (p.rows.find((r) => r.tech === t && r.status === s) || {}).mw || 0) })) },
-          options: { plugins: { tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${fmt.mw(c.raw)}` } } },
+          options: { plugins: { tooltip: { callbacks: {
+                       label: (c) => { const tot = statusTotal(c.chart, c.dataIndex);
+                         return `${c.dataset.label}: ${fmt.mw(c.raw)}` + (tot > 0 ? ` (${fmt.num(100 * c.raw / tot, 1)}% of the total)` : ""); },
+                       footer: (items) => items.length ? `Total, all sources shown: ${fmt.mw(statusTotal(items[0].chart, items[0].dataIndex))}` : "" } } },
                      scales: { x: { stacked: true, grid: { display: false } }, y: { stacked: true, ticks: { callback: (v) => fmt.mw(v) } } } } });
       } catch (e) { App.errorBox(pipeEl, e); }
+      // MW of every energy source in one status column; sources switched off in the legend are left out
+      function statusTotal(ch, i) {
+        return ch.data.datasets.reduce((a, d, k) => a + (ch.isDatasetVisible(k) ? +d.data[i] || 0 : 0), 0);
+      }
     }
     load();
   },

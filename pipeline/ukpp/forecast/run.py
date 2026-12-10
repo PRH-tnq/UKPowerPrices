@@ -294,7 +294,7 @@ def run(cfg, lake, end: date | None = None, demand_growth: float | None = None) 
         return f"{r['p50']:.0f} ({r['p10']:.0f}-{r['p90']:.0f})" if r is not None else "-"
     s7, s30 = sk_short.loc[7, "skill"] if 7 in sk_short.index else np.nan, sk_short.loc[30, "skill"] if 30 in sk_short.index else np.nan
     yearly = dr[dr["scenario"] == "central"].assign(y=lambda x: pd.to_datetime(x["month"]).dt.year).groupby("y")["price_p50"].mean()
-    summary = (f"GB baseload forecast from {t0.date()} (last price {y.iloc[-1]:.0f} GBP/MWh). Central p50 (10-90%): "
+    summary = (f"GB baseload forecast from {t0:%d-%m-%Y} (last price {y.iloc[-1]:.0f} GBP/MWh). Central p50 (10-90%): "
                f"+7d {at(7)}, +30d {at(30)}, +1y {at(365)}. Annual central averages: "
                + ", ".join(f"{k} {v:.0f}" for k, v in yearly.head(6).items())
                + f". Short-term skill vs no-change: 7d {s7:+.0%}, 30d {s30:+.0%}. Long model R2 {model['r2']:.2f} on "

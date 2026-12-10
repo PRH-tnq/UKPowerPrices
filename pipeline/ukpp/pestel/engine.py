@@ -510,7 +510,7 @@ def run(cfg, lake, force: bool = False) -> dict:
     cost = cost_usd(model, usage)
     shares = tab.groupby("category")[["share", "n_items"]].first()
     t5 = tot.set_index("year")["adj"]
-    summary = (f"PESTEL {as_of.date()}: {int(sel.shape[0])} factors selected from {len(items)} "
+    summary = (f"PESTEL {as_of:%d-%m-%Y}: {int(sel.shape[0])} factors selected from {len(items)} "
                + "(" + ", ".join(c[:4] + " " + str(int(shares.loc[c, "n_items"])) for c in CATEGORIES if c in shares.index) + "); "
                + "rescored " + (", ".join(scored_cats) or "none") + "; adjustment to UKPP "
                + ", ".join(f"{y} {v:+.1f}" for y, v in t5.items() if y in (years[0], years[3], years[-1])) + " GBP/MWh.")

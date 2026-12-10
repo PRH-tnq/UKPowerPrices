@@ -94,7 +94,7 @@ def run(cfg, lake, force: bool = False) -> dict:
         ann = pd.Series(real_m.values, index=mon.index.year).groupby(level=0).mean()
         ann = ann[ann.index >= 2016]
         add_model("ACTUAL", "Actual (day-ahead baseload)", "actual", basis="nominal", in_syn=False,
-                  notes=f"to {as_of.date()}; the latest year is the average to date")
+                  notes=f"to {as_of:%d-%m-%Y}; the latest year is the average to date")
         values.append(pd.DataFrame({"model_code": "ACTUAL", "scenario": "central",
                                     "period_start": [pd.Timestamp(y, 1, 1).date() for y in ann.index], "granularity": "A",
                                     "value_raw": np.nan, "value_real": ann.round(4).values}))
@@ -112,7 +112,7 @@ def run(cfg, lake, force: bool = False) -> dict:
         m = s.groupby(s.index.to_period("M")).mean()
         add_values("UKPP", sc, m.index.to_timestamp(), m.values, f"real:{ref_year}", "M")
     add_model("UKPP", "UKPP central (this system)", "own",
-              notes=f"forecast of {fmeta['started_at'][:10]} from prices to {as_of.date()}; low/high = average 10%/90% band")
+              notes=f"forecast of {pd.Timestamp(fmeta['started_at'][:10]):%d-%m-%Y} from prices to {as_of:%d-%m-%Y}; low/high = average 10%/90% band")
     s_c = pd.concat([act[act.index.year == ref_year], cen["p50"]])
     ukpp_ann = _annual_from_daily(s_c)[s_c.groupby(s_c.index.year).size() >= 300]   # whole years only
     # UKPP without the live PESTEL adjustment (forecast scenario model_only), for comparison

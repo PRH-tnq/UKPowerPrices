@@ -64,7 +64,7 @@ def collect(cfg, lake, today: date | None = None, synthesis_included: list | Non
         days = int(cfg.get("forecast", "forward_max_age_days", default=45))
         if len(fwd) and (pd.Timestamp(today) - fwd.max()).days > days:
             out.append({"key": "forwards", "level": "info", "title": "Forward prices out of date",
-                        "message": f"The newest forward curve is from {fwd.max():%d %B %Y}, older than {days} days, so the "
+                        "message": f"The newest forward curve is from {fwd.max():%d-%m-%Y}, older than {days} days, so the "
                                    "gas path uses the forecasters' views instead. The Smart Energy market desk is read "
                                    "every update; check its line in python -m ukpp probe, or save a fresh Bloomberg "
                                    "export in data\\inbox\\third_party."})

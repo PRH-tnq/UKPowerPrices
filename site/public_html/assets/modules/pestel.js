@@ -150,7 +150,7 @@ App.register({
           i.rationale ? h("p", { class: "small" }, App.cleanText(i.rationale)) : null,
           h("p", { class: "muted small" }, [`kind: ${i.kind}`, i.covers ? `UKPP already covers: ${i.covers}` : null, i.origin ? `from: ${i.origin}` : null,
             `credibility ${fmt.num(i.credibility, 2)}`].filter(Boolean).join(" · ")),
-          i.top_news.length ? h("ul", { class: "news-list" }, ...i.top_news.map((n) => h("li", {}, `${n.d} · `,
+          i.top_news.length ? h("ul", { class: "news-list" }, ...i.top_news.map((n) => h("li", {}, `${fmt.date(n.d)} · `,
             n.u ? h("a", { href: n.u, target: "_blank", rel: "noopener" }, n.t) : n.t, ` (${n.s}, ${n.e > 0 ? "up" : n.e < 0 ? "down" : "neutral"})`))) : null));
         const row = h("tr", { class: "clickable", title: "Show the reasoning and the news behind it", onclick: () => { detail.hidden = !detail.hidden; } },
           h("td", {}, i.name, " ", i.kind === "risk" ? h("span", { class: "kind risk tip", title: TIP.risk }, "risk") : null,

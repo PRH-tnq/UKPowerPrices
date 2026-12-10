@@ -97,4 +97,4 @@ def probe(http):
         return "empty", "no quarter-ahead forecasts"
     last = t.sort_values(["quarter", "market_date"]).iloc[-1]
     return "ok", (f"{len(t)} quarters; latest {pd.Period(last['quarter'], 'Q')} = GBP {last['price']:.2f}/MWh "
-                  f"(forward prices of {last['market_date'].date()})")
+                  f"(forward prices of {last['market_date']:%d-%m-%Y})")

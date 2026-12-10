@@ -108,7 +108,7 @@ App.register({
 
     // ------------------------------------------------------------------ header page
     const h1 = HZ[0], h5 = HZ[3], h10 = HZ[4];
-    const longDate = (ds) => new Date(ds + "T00:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+    const longDate = (ds) => fmt.date(ds);              // dd-mm-yyyy, like every date in the portal
     paper.append(h("section", { class: "rcover" },
       h("div", { class: "rbrand" }, "UK Power Prices (UKPP)"),
       h("h1", {}, "Synthesis report on the possible future of UK Power Pricing"),
@@ -288,7 +288,7 @@ App.register({
         ["Move from short-term to long-term model", `between day ${(P.blend_days || [45, 90]).join(" and day ")}`],
         ["Demand", (P.demand || {}).source || `${n0(100 * (P.demand_growth || 0), 1)}% a year`],
         ["Gas path at first", (P.gas_anchor || {}).source || "none"],
-        ["PESTEL review in the forecast", P.pestel && P.pestel.included ? `yes (run of ${P.pestel.as_of})` : "no"]].map((r) => [r[0], r[1]])))));
+        ["PESTEL review in the forecast", P.pestel && P.pestel.included ? `yes (run of ${fmt.date(P.pestel.as_of)})` : "no"]].map((r) => [r[0], r[1]])))));
     const gc = d.drivers.granger_counts || {};
     // ------------------------------------------------------------------ 5 key drivers
     const corr = d.drivers.correlations, gr = d.drivers.granger;

@@ -205,7 +205,7 @@ App.register({
             const r = await api("drivers.pair", { target: meta.target.id, feature: fid, transform: ptf, from: fromIn.value, to: toIn.value, max_lag: 90 });
             if (!r.rows.length) { out.innerHTML = ""; out.appendChild(App.empty("Not enough overlapping data", "Widen the dates.")); return; }
             App.chart(out, { type: "bar", ariaLabel: "Lag scan",
-              data: { labels: r.rows.map((x) => x.lag + "d"), datasets: [{ label: `r (${r.from} to ${r.to})`, data: r.rows.map((x) => x.r),
+              data: { labels: r.rows.map((x) => x.lag + "d"), datasets: [{ label: `r (${fmt.date(r.from)} to ${fmt.date(r.to)})`, data: r.rows.map((x) => x.r),
                 backgroundColor: r.rows.map((x) => (x.p !== null && x.p < 0.05 ? (x.r > 0 ? App.cssVar("--pos") : App.cssVar("--neg")) : App.cssVar("--line"))) }] },
               options: { plugins: { tooltip: { callbacks: { label: (c) => { const x = r.rows[c.dataIndex]; return `r ${fmt.r(x.r)}, p ${fmt.q(x.p)}, n ${x.n}, eff. n ${x.n_eff}`; } } } },
                          scales: { y: { suggestedMin: -0.5, suggestedMax: 0.5 } } } });
