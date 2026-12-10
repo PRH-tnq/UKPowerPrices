@@ -325,6 +325,17 @@ tr.detail td { background: var(--surface-2); }
 .rconc .s + .s { margin-top: 8px; color: var(--r-ink); }
 .rconc .u { font-size: 19px; font-weight: 600; }
 .rconc .u small { font-size: 10.5px; font-weight: 400; color: var(--r-muted); }
+/* Summary of results: everything on one A4 page (three card rows, one details table) */
+.rsumsec .rkeys { margin: 6px 0 4px; gap: 8px; }
+.rsumsec .rkeys > div { padding: 7px 9px; }
+.rsumsec .rkeys .v { font-size: 21px; }
+.rsumsec .rconc .v { font-size: 24px; }
+.rsumsec .rconc .u { font-size: 16px; }
+.rsumsec .rconc .s + .s { margin-top: 5px; }
+.rsumsec h3 { margin: 12px 0 2px; }
+.rsumsec > p { margin-bottom: 6px; }
+.rsumsec .rsummeta { margin: 10px 0 6px; font-size: 11.5px; }
+.rsumsec .rsummeta th, .rsumsec .rsummeta td { padding: 1px 14px 1px 0; }
 .rmeta { border-collapse: collapse; margin-bottom: auto; }
 .rmeta th { text-align: left; font-weight: 500; color: var(--r-muted); padding: 3px 18px 3px 0; vertical-align: top; }
 .rmeta td { padding: 3px 0; }

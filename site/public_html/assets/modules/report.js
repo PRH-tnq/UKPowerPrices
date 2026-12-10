@@ -106,6 +106,21 @@ App.register({
     const drYear = (y, key) => avg(dr.filter((r) => +r.m.slice(0, 4) === y && r[key] !== null).map((r) => +r[key]));
     const y1 = +firstM.slice(0, 4), y10 = y1 + 9;
 
+    // Conclusions cards: per horizon, the synthesis of all models in large type, then how far UKPP's own forecast
+    // (central, with PESTEL) suggests the annual average could go. rows: [{k, label, syn, p50}] in one money basis.
+    const concCards = (rows) => h("div", { class: "rkeys rconc" }, ...rows.map((x) => {
+      const both = Number.isFinite(x.syn) && Number.isFinite(x.p50);
+      const same = both && gbp(x.p50) === gbp(x.syn);       // equal to the pound: "as high/low as" would read oddly
+      const up = both ? x.p50 > x.syn : null;
+      return h("div", {},
+        h("div", { class: "k" }, `${x.k} year${x.k > 1 ? "s" : ""}: ${x.label}`),
+        h("div", { class: "v" }, Number.isFinite(x.syn) ? gbp(x.syn) : "–", h("small", {}, " /MWh")),
+        h("div", { class: "s" }, Number.isFinite(x.syn) ? "Synthesis of all models" : "No synthesis for this period"),
+        h("div", { class: "s" }, same ? "UKPP's own forecast agrees with the synthesis:"
+          : `UKPP suggests a significant chance that this annual average could go as ${up === false ? "low" : "high"} as:`),
+        h("div", { class: "u" }, Number.isFinite(x.p50) ? gbp(x.p50) : "–", h("small", {}, " /MWh (UKPP with PESTEL)")));
+    }));
+
     // ------------------------------------------------------------------ header page
     const h1 = HZ[0], h5 = HZ[3], h10 = HZ[4];
     const longDate = (ds) => fmt.date(ds);              // dd-mm-yyyy, like every date in the portal
@@ -130,28 +145,38 @@ App.register({
       const last = lastD ? M.fromNominal(+lastD.v, lastD.d) : NaN;
       const w = (k) => { const a = addM(firstM, 12 * (k - 1)), b = addM(a, 11);
         return { label: `${mon(a)} to ${mon(b)}`, p10: windowAvg(cenM, a, b, "p10"), p50: windowAvg(cenM, a, b, "p50"), p90: windowAvg(cenM, a, b, "p90") }; };
-      return { md, last, y1: w(1), y5: w(5), y10: w(10), unit: M.perMWh(),
+      const synM = Object.fromEntries((outlook && synOutside ? outlook.synthesis : [])
+        .map((r) => [+r.year, M.annualFromReal(+r.synthesis, r.year, outlook.meta.ref_year)]));
+      const conc = [1, 2, 3, 5, 10].map((k) => { const a = addM(firstM, 12 * (k - 1)), b = addM(a, 11), cy = +addM(a, 6).slice(0, 4);
+        return { k, label: `${mon(a)} – ${mon(b)}`, p50: windowAvg(cenM, a, b, "p50"), syn: synM[cy] }; });
+      return { md, last, y1: w(1), y5: w(5), y10: w(10), conc, unit: M.perMWh(), refYear: M.refYear ? M.refYear() : ref,
         money: md === "real" ? `Real £ of ${M.refYear ? M.refYear() : ref}, adjusted for inflation with the Office for National Statistics (ONS) Consumer Prices Index (CPI)`
           : "Nominal £, the money of each day, using the ONS Consumer Prices Index (CPI) to date and then 2% inflation a year" };
     };
     const SUM = [summaryFor("real"), summaryFor("nominal")];
     M.set(modeNow);
     const sumBlock = (s) => [
-      h("h3", {}, s.md === "real" ? "In real terms (adjusted for inflation)" : "In nominal terms (money of the day)"),
+      h("h3", {}, s.md === "real" ? `UKPP forecasts in real terms (${s.refYear} money, adjusted for inflation)` : "UKPP forecasts in nominal terms (money of the day)"),
       h("div", { class: "rkeys" },
-        ...[["Last price", gbp(s.last), fmt.date(asOf)], ["Next 12 months", gbp(s.y1.p50), `range ${gbp(s.y1.p10)} to ${gbp(s.y1.p90)}`],
-            ["Year 5", gbp(s.y5.p50), s.y5.label], ["Year 10", gbp(s.y10.p50), s.y10.label]]
+        ...[["Last price (actual)", gbp(s.last), fmt.date(asOf)], ["UKPP forecast, next 12 months", gbp(s.y1.p50), `range ${gbp(s.y1.p10)} to ${gbp(s.y1.p90)}`],
+            ["UKPP forecast, year 5", gbp(s.y5.p50), s.y5.label], ["UKPP forecast, year 10", gbp(s.y10.p50), s.y10.label]]
           .map(([k, v, sub]) => h("div", {}, h("div", { class: "k" }, k), h("div", { class: "v" }, v, h("small", {}, " /MWh")), h("div", { class: "s" }, sub)))),
-      h("table", { class: "rmeta" }, h("tbody", {},
-        ...[["Money", s.money],
-            ["Prices up to", fmt.date(asOf)],
+      h("p", { class: "rnote" }, s.money + ".")];
+    paper.append(h("section", { class: "rsec rsumsec" }, h("h2", {}, "Summary of results"),
+      p(h("strong", {}, "The forecasts on this page come from the UKPP model. "),
+        "Each is UKPP's central forecast, including its PESTEL review, of the average GB day-ahead baseload price over the period, in pounds per megawatt-hour (£/MWh); only the last price is an actual outcome. "
+        + "The range is the central 80% band, between the 10th and 90th percentiles."),
+      ...sumBlock(SUM[0]), ...sumBlock(SUM[1]),
+      h("h3", {}, "Conclusions: UKPP against the synthesis of all models"),
+      h("p", { class: "rnote" }, h("strong", {}, `Shown in real ${SUM[0].refYear} £ (adjusted for inflation). `),
+        "For each period the large figure is the synthesis of all the models compared in this report; below it is how far UKPP's own forecast suggests the annual average could go."),
+      concCards(SUM[0].conc),
+      h("table", { class: "rmeta rsummeta" }, h("tbody", {},
+        ...[["Prices up to", fmt.date(asOf)],
             ["Forecast run", `${fmt.date(d.forecast.run.started_at.slice(0, 10))} (run ${d.forecast.run.id})`],
             ["Prepared", `${fmt.date(d.generated_at.slice(0, 10))} (${d.generated_at.slice(11)} UTC)`],
             ["Data", `${fmt.big(d.counts.series)} data series, ${fmt.big(d.counts.observations)} observations and ${fmt.big(d.counts.projects)} projects`]]
-          .map(([k, v]) => h("tr", {}, h("th", {}, k), h("td", {}, v)))))];
-    paper.append(h("section", { class: "rsec rsumsec" }, h("h2", {}, "Summary of results"),
-      p("The cards below give the last price and the central forecast for the next 12 months, year 5 and year 10, all in pounds per megawatt-hour (£/MWh). The range under each forecast is the central 80% band, between the 10th and 90th percentiles. The same results are shown twice, first in real terms and then in nominal terms."),
-      ...sumBlock(SUM[0]), ...sumBlock(SUM[1]),
+          .map(([k, v]) => h("tr", {}, h("th", {}, k), h("td", {}, v))))),
       h("p", { class: "rnote" }, h("strong", {}, `The rest of this report is in ${modeNow === "real" ? `real terms (${ref} money)` : "nominal terms (money of the day)"}, as selected when it was produced. `),
         "Switch between real and nominal at the top of the report page and produce it again for the other basis.")));
     const toc = h("ol", { class: "rtoc" });
@@ -537,18 +562,7 @@ App.register({
       h("ul", { class: "rlist" }, ...hzText),
       h("h3", {}, "Conclusions"),
       h("p", { class: "rnote" }, "For each period: the synthesis of all models in large type, then how far UKPP's own forecast (with PESTEL) suggests the annual average could go."),
-      h("div", { class: "rkeys rconc" }, ...HZ.map((x) => {
-        const both = Number.isFinite(x.syn) && Number.isFinite(x.p50);
-        const same = both && gbp(x.p50) === gbp(x.syn);       // equal to the pound: "as high/low as" would read oddly
-        const up = both ? x.p50 > x.syn : null;
-        return h("div", {},
-          h("div", { class: "k" }, `${x.k} year${x.k > 1 ? "s" : ""}: ${x.label}`),
-          h("div", { class: "v" }, Number.isFinite(x.syn) ? gbp(x.syn) : "–", h("small", {}, " /MWh")),
-          h("div", { class: "s" }, Number.isFinite(x.syn) ? "Synthesis of all models" : "No synthesis for this period"),
-          h("div", { class: "s" }, same ? "UKPP's own forecast agrees with the synthesis:"
-            : `UKPP suggests a significant chance that this annual average could go as ${up === false ? "low" : "high"} as:`),
-          h("div", { class: "u" }, Number.isFinite(x.p50) ? gbp(x.p50) : "–", h("small", {}, " /MWh (UKPP with PESTEL)")));
-      }))));
+      concCards(HZ)));
 
     // ------------------------------------------------------------------ risks and limitations
     paper.append(section("Risks and limitations",
