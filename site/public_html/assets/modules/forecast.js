@@ -64,6 +64,7 @@ App.register({
     // hover details go in this panel below the chart rather than a pop-up over it, so the lines stay visible
     const readEl = h("div", { class: "chart-readout", "aria-live": "polite" }, h("span", { class: "muted" }, "Hover over the chart for the values on each date."));
     const synNote = h("p", { class: "note warn", hidden: true });
+    const periodNote = h("p", { class: "chart-note" });   // says how the points are averaged and dated; set in drawChart
     const headline = h("div", { class: "kpis" });
     const annualEl = h("div", {});
     const monthlyEl = h("div", {});
@@ -92,7 +93,7 @@ App.register({
           h("p", {}, run.summary || "No run summary."))),
       headline,
       h("div", { class: "panel" }, h("div", { class: "panel-head" }, h("h2", {}, `GB baseload price (${M.perMWh()})`),
-        h("span", { class: "muted" }, "Line: median. Band: 10–90% range. Ctrl+scroll to zoom.")), chartEl, readEl, synNote,
+        h("span", { class: "muted" }, "Line: median. Band: 10–90% range. Ctrl+scroll to zoom.")), periodNote, chartEl, readEl, synNote,
         h("p", { class: "note" }, `Up to ${run.blend_days ? run.blend_days[0] : 45} days ahead the forecast comes from the short-term model (recent prices, gas, wind, demand, interconnectors, European prices, news). It blends into the long-term model by day ${run.blend_days ? run.blend_days[1] : 90}, which works from gas prices and the build-out of wind, solar and nuclear in your project database. Beyond a few months it describes a range of outcomes, not a prediction of any one day.`)),
       h("div", { class: "panel" }, h("div", { class: "panel-head" }, h("h2", {}, "What drives this forecast"),
         h("span", { class: "muted" }, "Written from the model's own figures for the period and scenario shown")), storyEl),
@@ -388,12 +389,32 @@ App.register({
         return [...out.entries()].map(([k, o]) => [k, ...o.v.map((x) => x / o.n)]);
       };
       const hist = agg(s.history), fc = agg(smooth(s.forecast, s.as_of));
+      // say plainly how each point is averaged and which dates it covers
+      periodNote.innerHTML = "";
+      periodNote.append(...(long
+        ? [h("strong", {}, "Weekly averages, Monday to Sunday."), " Each point is plotted on the Monday that starts its week, so the last actual point covers the latest full or part week. Hover to see the exact week."]
+        : [h("strong", {}, "Daily prices."), ` Actual prices and the first ${SMOOTH_AFTER} days of the forecast are single days. After that each point is a 7-day average centred on its date, so weekday and weekend prices don't zigzag.`]),
+        st.compare ? " Other scenarios are monthly medians, plotted mid-month." : "",
+        st.others ? " Other forecasters and the Synthesis are annual averages, drawn as flat steps across each year." : "");
+      const asOfT = Date.parse(s.as_of + "T00:00:00Z");
+      const dmy = (t) => { const d = new Date(t); return `${String(d.getUTCDate()).padStart(2, "0")}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${d.getUTCFullYear()}`; };
+      const hoverTitle = (items) => {
+        if (!items.length) return "";
+        const d = String(items[0].raw.x).slice(0, 10), t = Date.parse(d + "T00:00:00Z");
+        if (long) return `Week of ${dmy(t)} to ${dmy(t + 6 * 864e5)} (average)`;
+        if ((t - asOfT) / 864e5 > SMOOTH_AFTER) {   // the same window smooth() uses: centred, kept a full week at the end
+          const lastT = s.forecast.length ? Date.parse(s.forecast[s.forecast.length - 1][0] + "T00:00:00Z") : t;
+          const e = Math.min(t + 3 * 864e5, lastT);
+          return `${dmy(t)} (7-day average, ${dmy(e - 6 * 864e5)} to ${dmy(e)})`;
+        }
+        return dmy(t);
+      };
       const col = SCOL[st.scenario];
       const ds = [
         { label: "Actual", data: hist.map((r) => ({ x: r[0], y: r[1] })), borderColor: App.cssVar("--ink") || "#333", borderWidth: 1.2, pointRadius: 0 },
         { label: "90%", data: fc.map((r) => ({ x: r[0], y: r[3] })), borderColor: "transparent", backgroundColor: col + "26", fill: "+1", pointRadius: 0 },
         { label: "10%", data: fc.map((r) => ({ x: r[0], y: r[1] })), borderColor: "transparent", pointRadius: 0, fill: false },
-        { label: SCEN[st.scenario] + " median (7-day average after 45 days)", data: fc.map((r) => ({ x: r[0], y: r[2] })), borderColor: col, borderWidth: 2, pointRadius: 0 },
+        { label: SCEN[st.scenario] + (long ? " median (weekly average)" : " median (7-day average after 45 days)"), data: fc.map((r) => ({ x: r[0], y: r[2] })), borderColor: col, borderWidth: 2, pointRadius: 0 },
       ];
       if (st.compare) {
         const by = {};
@@ -432,7 +453,7 @@ App.register({
           scales: { x: App.timeScale(), y: { title: { display: true, text: M.perMWh() } } },
           plugins: { zoom: App.zoomOpts, legend: { labels: { filter: (i) => !["90%", "10%"].includes(i.text) } },
                      tooltip: { enabled: false, external: (ctx) => readout(ctx.tooltip),
-                       callbacks: { label: (c) => `${c.dataset.label}: ${fmt.num(c.raw.y, 1)}`,
+                       callbacks: { title: hoverTitle, label: (c) => `${c.dataset.label}: ${fmt.num(c.raw.y, 1)}`,
                        afterBody: (items) => {
                          const d = items.length ? String(items[0].raw.x).slice(0, 10) : "";
                          if (!d || d <= s.as_of) return [];
