@@ -431,3 +431,7 @@ tr.detail td { background: var(--surface-2); }
   margin-right: 5px; vertical-align: -1px; }
 .chart-readout .why { margin-top: 4px; color: var(--muted, #667085); }
 @media print { .chart-readout { display: none; } }
+
+/* a short, visible note under a chart heading (e.g. how weekly points are dated) */
+.chart-note { margin: -2px 0 8px; font-size: 13px; color: var(--text); }
+.chart-note strong { color: var(--accent); }

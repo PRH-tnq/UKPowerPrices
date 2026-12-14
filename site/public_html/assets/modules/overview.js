@@ -15,7 +15,8 @@ App.register({
       h("div", { class: "grid cols-main-side" },
         h("div", { class: "panel" },
           h("div", { class: "panel-head" }, h("h2", {}, "GB power and its drivers, last two years"),
-            h("span", { class: "muted" }, "Weekly averages. Ctrl+scroll to zoom, drag to pan.")),
+            h("span", { class: "muted" }, "Ctrl+scroll to zoom, drag to pan.")),
+          h("p", { class: "chart-note" }, h("strong", {}, "Weekly averages, Monday to Sunday."), " Each point is plotted on the Monday that starts its week, so the last point covers the latest full or part week."),
           mainChart),
         h("div", { class: "panel" },
           h("div", { class: "panel-head" }, h("h2", {}, "Forecasting drivers"),
@@ -67,6 +68,11 @@ App.register({
           scales: { x: App.timeScale("month"), y: { title: { display: true, text: "GBP/MWh" } },
                     y2: { position: "right", grid: { display: false }, title: { display: true, text: "Wind index" }, min: 0 } },
           plugins: { zoom: App.zoomOpts,
+            // the hover box names the whole week, not just its Monday
+            tooltip: { callbacks: { title: (items) => { if (!items.length) return "";
+              const start = new Date(items[0].parsed.x), end = new Date(start); end.setDate(start.getDate() + 6);
+              const dmy = (d) => `${String(d.getDate()).padStart(2, "0")}-${String(d.getMonth() + 1).padStart(2, "0")}-${d.getFullYear()}`;
+              return `Week of ${dmy(start)} to ${dmy(end)} (average)`; } } },
             subtitle: { display: missing.length > 0, text: missing.join(" · "), align: "start", color: App.cssVar("--muted") || "#888" } } } });
     } else {
       mainChart.appendChild(App.empty("Waiting for data", "GB power, gas and weather series appear here after the first sync."));
