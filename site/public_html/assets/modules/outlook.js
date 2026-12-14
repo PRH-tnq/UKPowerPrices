@@ -34,6 +34,14 @@ App.register({
     const chartEl = h("div", { class: "chart-box tall" });
     const tableEl = h("div", { class: "table-wrap" });
     const togglesEl = h("div", { class: "chips" });
+    // Very high years (e.g. 2022) squash the normal range. By default the scale above the normal range is
+    // compressed into a short band at the top, marked with a break on the axis; untick to see a plain scale.
+    let squeeze = params.full !== "1";
+    const scaleNote = h("p", { class: "chart-note", hidden: true });
+    const squeezeCb = h("input", { type: "checkbox", checked: squeeze, onchange: (e) => {
+      squeeze = e.target.checked; App.setParams({ ...App.parseHash().params, full: squeeze ? "" : "1" }); draw(); } });
+    const squeezeEl = h("label", { class: "chip", title: "Keeps the usual price range large and squeezes very high years into a band at the top" },
+      squeezeCb, " Compress very high prices");
     view.append(
       h("div", { class: "page-actions" }, MN.toggle(), h("span", { class: "spacer" }), App.snapshotButton()),
       banner,
@@ -41,6 +49,8 @@ App.register({
         h("div", { class: "panel-head" }, h("h2", {}, `GB baseload price by model (${MN.perMWh()})`),
           h("span", { class: "muted" }, "Annual averages. Band: range of the models in the synthesis.")),
         h("div", { class: "toolbar" }, h("span", { class: "muted small" }, "In the synthesis:"), togglesEl),
+        h("div", { class: "toolbar" }, h("span", { class: "muted small" }, "Scale:"), squeezeEl),
+        scaleNote,
         chartEl,
         h("p", { class: "note" }, `Each organisation's figures are put on one basis (${MN.unit()}) with ONS CPI` +
           (meta.cpi_to ? ` (published to ${fmt.month(meta.cpi_to)})` : "") + `, then ${fmt.num(100 * (meta.future_inflation || 0.02), 0)}% a year. ` +
@@ -54,7 +64,7 @@ App.register({
     for (const m of shown) {
       const cb = h("input", { type: "checkbox", checked: include.has(m.code), onchange: (e) => {
         e.target.checked ? include.add(m.code) : include.delete(m.code);
-        App.setParams({ inc: [...include].join(",") });
+        App.setParams({ ...App.parseHash().params, inc: [...include].join(",") });
         draw();
       } });
       togglesEl.append(h("label", { class: "chip" + (m.stale ? " stale" : ""), title: m.notes || "" },
@@ -122,11 +132,45 @@ App.register({
                   borderWidth: m.code === "UKPP" ? 2.5 : 1.5, borderDash: m.kind === "own" ? [] : m.kind === "pestel" ? [2, 3] : [6, 4],
                   pointRadius: 2, hidden: !include.has(m.code) && m.code !== "UKPP_MODEL", spanGaps: false });
       }
+      // ---- compressed upper band: values above the normal top T are drawn at T + (v - T) x k
+      const vis = ds.filter((d) => !d.hidden && d.label !== "High" && d.label !== "Low").flatMap((d) => d.data.map((p) => p.y)).filter(Number.isFinite);
+      const sorted = [...vis].sort((a, b) => a - b);
+      const p90 = sorted.length ? sorted[Math.floor(0.9 * (sorted.length - 1))] : NaN;
+      const normal = sorted.filter((v) => v <= 1.35 * p90);
+      const lo = sorted.length ? sorted[0] : 0, hiAll = sorted.length ? sorted[sorted.length - 1] : 0;
+      const T = normal.length ? Math.ceil(normal[normal.length - 1] / 20) * 20 : NaN;
+      const active = squeeze && Number.isFinite(T) && hiAll > T * 1.15;
+      squeezeEl.hidden = !(Number.isFinite(T) && hiAll > T * 1.15);
+      const bandTop = Math.ceil(hiAll / 20) * 20;
+      const k = active ? Math.min(1, 0.3 * (T - Math.floor(lo / 20) * 20) / Math.max(1, bandTop - T)) : 1;
+      const fwd = (v) => (v === null || !Number.isFinite(v) || !active || v <= T) ? v : T + (v - T) * k;
+      const inv = (v) => (!active || v <= T) ? v : T + (v - T) / k;
+      for (const d of ds) d.data = d.data.map((p) => ({ x: p.x, y: fwd(p.y), v: p.y }));
+      scaleNote.hidden = !active;
+      scaleNote.innerHTML = "";
+      if (active) scaleNote.append(h("strong", {}, `Scale compressed above £${fmt.num(T, 0)}/MWh.`),
+        ` Prices up to £${fmt.num(T, 0)} use the full height of the chart. Higher prices, such as ${yrsAll.filter((y) => (act[y] ?? 0) > T).join(" and ") || "the highest years"}, `
+        + "are squeezed into the band above the zigzag, so their height there is not to scale. Hover for the exact figures, or untick “Compress very high prices”.");
+      const upperTicks = [];
+      if (active) upperTicks.push(bandTop);   // one label in the squeezed band: more would crowd it
+      const breakMark = { id: "scaleBreak", afterDraw(chart) {
+        if (!active) return;
+        const { ctx, chartArea: a, scales: { y } } = chart, py = y.getPixelForValue(T + (bandTop - T) * k * 0.08);
+        ctx.save(); ctx.strokeStyle = App.cssVar("--muted") || "#888"; ctx.lineWidth = 1; ctx.setLineDash([4, 4]);
+        ctx.beginPath(); ctx.moveTo(a.left, py); ctx.lineTo(a.right, py); ctx.stroke(); ctx.setLineDash([]);
+        ctx.fillStyle = App.cssVar("--panel") || App.cssVar("--bg") || "#1b2230"; ctx.fillRect(a.left - 9, py - 5, 18, 10);
+        ctx.lineWidth = 1.5; ctx.beginPath();   // zigzag across the axis line
+        for (const dy of [-3, 3]) { ctx.moveTo(a.left - 8, py + dy + 2); ctx.lineTo(a.left - 3, py + dy - 2); ctx.lineTo(a.left + 3, py + dy + 2); ctx.lineTo(a.left + 8, py + dy - 2); }
+        ctx.stroke(); ctx.restore(); } };
       App.chart(chartEl, { type: "line", data: { labels: yrsAll.map(String), datasets: ds }, ariaLabel: "Annual price by model and synthesis",
+        plugins: [breakMark],
         options: { interaction: { mode: "index", intersect: false },
-          scales: { y: { title: { display: true, text: MN.perMWh() } } },
+          scales: { y: { title: { display: true, text: MN.perMWh() }, ...(active ? {
+            max: fwd(bandTop),
+            afterBuildTicks: (sc) => { sc.ticks = sc.ticks.filter((t) => t.value <= T).concat(upperTicks.map((v) => ({ value: fwd(v) }))); },
+            ticks: { callback: (v) => fmt.num(Math.round(inv(v)), 0) } } : {}) } },
           plugins: { legend: { labels: { filter: (i) => !["High", "Low"].includes(i.text) } },
-                     tooltip: { filter: (i) => i.raw.y !== null && !['High', 'Low'].includes(i.dataset.label), callbacks: { label: (c) => `${c.dataset.label}: ${fmt.num(c.raw.y, 1)}`,
+                     tooltip: { filter: (i) => i.raw.y !== null && !['High', 'Low'].includes(i.dataset.label), callbacks: { label: (c) => `${c.dataset.label}: ${fmt.num(c.raw.v, 1)}`,
                        afterBody: (items) => { const y = +items[0].label, r = rows.find((x) => x.year === y);
                          return r && Number.isFinite(r.dev) ? [`UKPP vs median of others: ${fmt.pct(100 * r.dev, 0)}${r.diverges ? "  (diverges)" : ""}`] : []; } } } } } });
       drawTable(rows);
