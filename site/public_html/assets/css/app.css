@@ -435,3 +435,10 @@ tr.detail td { background: var(--surface-2); }
 /* a short, visible note under a chart heading (e.g. how weekly points are dated) */
 .chart-note { margin: -2px 0 8px; font-size: 13px; color: var(--text); }
 .chart-note strong { color: var(--accent); }
+
+/* a banner with the page controls beside it (Synthesis), instead of the controls on a row of their own */
+.top-row { display: flex; gap: 16px; align-items: stretch; margin-bottom: 16px; }
+.top-row > .banner { flex: 1; min-width: 0; margin: 0; }
+.page-actions.side { flex-direction: column; align-items: flex-end; justify-content: flex-start; gap: 8px; margin: 0; }
+@media (max-width: 760px) { .top-row { flex-direction: column-reverse; } .page-actions.side { flex-direction: row; align-items: flex-end; } }
+.toolbar.middle { align-items: center; }

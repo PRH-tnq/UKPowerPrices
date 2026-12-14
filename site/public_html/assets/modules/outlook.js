@@ -43,13 +43,13 @@ App.register({
     const squeezeEl = h("label", { class: "chip", title: "Keeps the usual price range large and squeezes very high years into a band at the top" },
       squeezeCb, " Compress very high prices");
     view.append(
-      h("div", { class: "page-actions" }, MN.toggle(), h("span", { class: "spacer" }), App.snapshotButton()),
-      banner,
+      // the banner and the page controls share one row, so the page starts with content, not empty space
+      h("div", { class: "top-row" }, banner, h("div", { class: "page-actions side" }, MN.toggle(), App.snapshotButton())),
       h("div", { class: "panel" },
         h("div", { class: "panel-head" }, h("h2", {}, `GB baseload price by model (${MN.perMWh()})`),
           h("span", { class: "muted" }, "Annual averages. Band: range of the models in the synthesis.")),
         h("div", { class: "toolbar" }, h("span", { class: "muted small" }, "In the synthesis:"), togglesEl),
-        h("div", { class: "toolbar" }, h("span", { class: "muted small" }, "Scale:"), squeezeEl),
+        h("div", { class: "toolbar middle" }, h("span", { class: "muted small" }, "Scale:"), squeezeEl),
         scaleNote,
         chartEl,
         h("p", { class: "note" }, `Each organisation's figures are put on one basis (${MN.unit()}) with ONS CPI` +
