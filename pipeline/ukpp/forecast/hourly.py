@@ -278,7 +278,8 @@ def backtest(hh: pd.DataFrame, mdf: pd.DataFrame, horizons=(3, 6, 12, 24), start
                 q10, q50, q90 = np.percentile(p_hour[:, h - 1], [10, 50, 90])
                 a_ = float(act[tgt])
                 # how far outside its band the outcome fell (1 = on the edge), for calibration
-                rows.append({"origin": T0, "h": h, "actual": a_, "hourly": float(np.median(p_hour[:, h - 1])),
+                rows.append({"origin": T0, "h": h, "target": tgt, "actual": a_, "hourly": float(np.median(p_hour[:, h - 1])),
+                             "p10": float(q10), "p50": float(np.median(p_hour[:, h - 1])), "p90": float(q90),
                              "band_ratio": (a_ - q50) / max(q90 - q50, 1e-6) if a_ >= q50 else (q50 - a_) / max(q50 - q10, 1e-6),
                              "monthly": float(np.median(p_month[:, h - 1])), "naive": naive,
                              "hourly_in80": bool(np.percentile(p_hour[:, h - 1], 10) <= act[tgt] <= np.percentile(p_hour[:, h - 1], 90))})
@@ -303,6 +304,7 @@ def backtest(hh: pd.DataFrame, mdf: pd.DataFrame, horizons=(3, 6, 12, 24), start
                     if int((seen <= o).sum()) >= 8 else np.nan for o in r["origin"]])
     r["inside_cal"] = (r["band_ratio"] <= sc).where(sc.notna())
     out["coverage80_calibrated"] = r.groupby("h")["inside_cal"].mean()
+    out.attrs["rows"] = r                       # per-origin predictions, for the Forecast page's past predictions
     log.info("hourly model backtest (band scale %.2f):\n%s", out.attrs["band_scale"], out.round(2).to_string())
     return out
 

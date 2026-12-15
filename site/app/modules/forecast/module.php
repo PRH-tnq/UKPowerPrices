@@ -103,6 +103,27 @@ return [
                     'scenario_months' => $others];
         },
 
+        // Past predictions: what the model would have forecast for recent dates with only the data known then
+        // (pipeline forecast/hindcast.py), from the latest run that has them. short = days ahead, daily, nominal
+        // money; long = months ahead, monthly, real money of that run's as-of year.
+        'hindcast' => static function () use ($latestRun): array {
+            $run = $latestRun();
+            if (!$run) throw new HttpError('no forecast run yet', 404);
+            try {
+                $rid = (int)Db::val('SELECT run_id FROM forecast_hindcast WHERE run_id = ? LIMIT 1', [$run['id']])
+                    ?: (int)Db::val('SELECT MAX(run_id) FROM forecast_hindcast');
+            } catch (\Throwable $e) { $rid = 0; }
+            if (!$rid) return ['run_id' => null, 'as_of' => null, 'rows' => []];
+            $r = Db::one('SELECT params_json FROM analysis_run WHERE id = ?', [$rid]);
+            $p = json_decode((string)($r['params_json'] ?? ''), true) ?: [];
+            $rows = Db::all('SELECT model, h, target_date d, p10, p50, p90, actual, naive, money FROM forecast_hindcast
+                             WHERE run_id = ? ORDER BY model, h, target_date', [$rid]);
+            $num = static fn($v) => $v === null ? null : (float)$v;
+            return ['run_id' => $rid, 'as_of' => $p['as_of'] ?? null,
+                    'rows' => array_map(static fn($x) => [$x['model'], (int)$x['h'], $x['d'], $num($x['p10']), (float)$x['p50'],
+                                                          $num($x['p90']), (float)$x['actual'], $num($x['naive']), $x['money']], $rows)];
+        },
+
         // Monthly averages and the driver assumptions behind them.
         'monthly' => static function () use ($latestRun, $scenarios): array {
             $run = $latestRun();

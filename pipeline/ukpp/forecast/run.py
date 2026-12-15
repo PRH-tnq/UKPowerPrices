@@ -282,6 +282,10 @@ def run(cfg, lake, end: date | None = None, demand_growth: float | None = None) 
                    ignore_index=True).assign(run_id=rid)
     sk[["run_id", "model", "horizon_days", "n", "mae", "mae_naive", "skill", "coverage80"]].round(4).to_parquet(
         out_dir / "forecast_skill.parquet", index=False)
+    # past predictions (forecast/hindcast.py): the out-of-sample tests' forecasts beside what happened
+    from . import hindcast as HC
+    hc = HC.build(oos, bt_h if long_model == "hourly" else bt, t0, rid)
+    hc.to_parquet(out_dir / "forecast_hindcast.parquet", index=False)
     dr = pd.concat(drivers, ignore_index=True).assign(run_id=rid).round(4)
     dr.to_parquet(out_dir / "forecast_driver.parquet", index=False)
     for name in scenarios:

@@ -33,7 +33,12 @@ App.register({
     const maxDate = latest.range.last;
     const addYears = (n) => { const d = new Date(run.as_of + "T00:00:00Z"); d.setUTCFullYear(d.getUTCFullYear() + n); return d.toISOString().slice(0, 10); };
     const st = { to: params.to || (addYears(2) < maxDate ? addYears(2) : maxDate), scenario: params.scenario || "central",
-                 compare: params.compare === "1", others: params.others === "1" };
+                 compare: params.compare === "1", others: params.others === "1", past: params.past || "" };
+    // past predictions (pipeline forecast/hindcast.py): key -> [model, h, menu label, legend label]
+    const PAST = { s1: ["short", 1, "1 day ahead", "1 day"], s7: ["short", 7, "7 days ahead", "7 days"], s30: ["short", 30, "30 days ahead", "30 days"],
+                   l12: ["long", 12, "1 year ahead (monthly)", "1 year"], l24: ["long", 24, "2 years ahead (monthly)", "2 years"] };
+    if (st.past && !PAST[st.past]) st.past = "";
+    let hind = null;                                      // loaded the first time past predictions are switched on
     let overlay = null;                                   // other organisations' annual forecasts (Synthesis page data)
     // hover: for each dataset, the point nearest the cursor's date (index matching breaks when series start on different days)
     if (window.Chart && !Chart.Interaction.modes.ukppDate) {
@@ -61,6 +66,7 @@ App.register({
     const cmp = h("input", { type: "checkbox", checked: st.compare, onchange: (e) => { st.compare = e.target.checked; load(); } });
     const oth = h("input", { type: "checkbox", checked: st.others, onchange: (e) => { st.others = e.target.checked; load(); } });
     const chartEl = h("div", { class: "chart-box tall" });
+    const pastNote = h("p", { class: "chart-note", hidden: true });   // what the past predictions are and how close they came
     // hover details go in this panel below the chart rather than a pop-up over it, so the lines stay visible
     const readEl = h("div", { class: "chart-readout", "aria-live": "polite" }, h("span", { class: "muted" }, "Hover over the chart for the values on each date."));
     const synNote = h("p", { class: "note warn", hidden: true });
@@ -84,6 +90,8 @@ App.register({
           h("label", { class: "field check" }, cmp, " Compare scenarios"),
           h("label", { class: "field check", title: "Annual forecasts from consultants, DESNZ and market forwards (Synthesis page)" },
             oth, " Other forecasts"),
+          h("label", { class: "field", title: "What the model would have forecast for each recent date, using only the data known at the time" },
+            "Past predictions", App.select([["", "Off"], ...Object.entries(PAST).map(([k, v]) => [k, v[2]])], st.past, (v) => { st.past = v; load(); })),
           M.toggle(),
           h("span", { class: "spacer" }),
           h("div", { class: "field" }, "Data", h("div", { class: "btn-row" }, App.snapshotButton(),
@@ -93,7 +101,7 @@ App.register({
           h("p", {}, run.summary || "No run summary."))),
       headline,
       h("div", { class: "panel" }, h("div", { class: "panel-head" }, h("h2", {}, `GB baseload price (${M.perMWh()})`),
-        h("span", { class: "muted" }, "Line: median. Band: 10–90% range. Ctrl+scroll to zoom.")), periodNote, chartEl, readEl, synNote,
+        h("span", { class: "muted" }, "Line: median. Band: 10–90% range. Ctrl+scroll to zoom.")), periodNote, chartEl, readEl, pastNote, synNote,
         h("p", { class: "note" }, `Up to ${run.blend_days ? run.blend_days[0] : 45} days ahead the forecast comes from the short-term model (recent prices, gas, wind, demand, interconnectors, European prices, news). It blends into the long-term model by day ${run.blend_days ? run.blend_days[1] : 90}, which works from gas prices and the build-out of wind, solar and nuclear in your project database. Beyond a few months it describes a range of outcomes, not a prediction of any one day.`)),
       h("div", { class: "panel" }, h("div", { class: "panel-head" }, h("h2", {}, "What drives this forecast"),
         h("span", { class: "muted" }, "Written from the model's own figures for the period and scenario shown")), storyEl),
@@ -249,7 +257,8 @@ App.register({
     }
 
     async function load() {
-      App.setParams({ to: st.to, scenario: st.scenario, compare: st.compare ? "1" : "", others: st.others ? "1" : "" });
+      App.setParams({ to: st.to, scenario: st.scenario, compare: st.compare ? "1" : "", others: st.others ? "1" : "", past: st.past });
+      if (st.past && hind === null) hind = await api("forecast.hindcast").catch(() => ({ rows: [] }));
       if (st.others && overlay === null) {
         overlay = await api("outlook.overlay").catch(() => ({ meta: null, models: [], rows: [] }));
         const ref = overlay.meta && overlay.meta.ref_year;
@@ -258,7 +267,8 @@ App.register({
       }
       App.loading(chartEl);
       try {
-        const [s, m] = await Promise.all([api("forecast.series", { scenario: st.scenario, to: st.to }),
+        // with past predictions on, five years of actual prices so they have something to sit on
+        const [s, m] = await Promise.all([api("forecast.series", { scenario: st.scenario, to: st.to, ...(st.past ? { history_days: 1830 } : {}) }),
                                           api("forecast.monthly", { scenario: st.scenario, to: st.to })]);
         convert(s, m);
         lastSeries = s;
@@ -448,10 +458,11 @@ App.register({
         if (sp.length) ds.push({ label: "Synthesis of all models (annual)", data: sp, stepped: "after", borderColor: App.cssVar("--ink") || "#222",
           borderWidth: 2.5, pointRadius: 0 });
       }
+      drawPast(ds, s, hist, agg, long);
       App.chart(chartEl, { type: "line", data: { datasets: ds }, ariaLabel: "Price forecast with uncertainty band",
         options: { interaction: { mode: "ukppDate", intersect: false }, parsing: true,
           scales: { x: App.timeScale(), y: { title: { display: true, text: M.perMWh() } } },
-          plugins: { zoom: App.zoomOpts, legend: { labels: { filter: (i) => !["90%", "10%"].includes(i.text) } },
+          plugins: { zoom: App.zoomOpts, legend: { labels: { filter: (i) => !/(^|\s)(90|10)%$/.test(String(i.text)) } },
                      tooltip: { enabled: false, external: (ctx) => readout(ctx.tooltip),
                        callbacks: { title: hoverTitle, label: (c) => `${c.dataset.label}: ${fmt.num(c.raw.y, 1)}`,
                        afterBody: (items) => {
@@ -464,6 +475,61 @@ App.register({
                          if (days < b[1]) lines.push(`(blending from the short-term model until day ${b[1]})`);
                          return lines;
                        } } } } } });
+    }
+
+    // Past predictions: what the model would have forecast for each recent date with only the data known then,
+    // beside the price that followed, and how close it came over the dates on the chart
+    function drawPast(ds, s, hist, agg, long) {
+      pastNote.hidden = true;
+      pastNote.innerHTML = "";
+      if (!st.past) return;
+      const [model, hz, , short] = PAST[st.past];
+      const ref = hind && hind.as_of ? +String(hind.as_of).slice(0, 4) : undefined;
+      const conv = (v, d, money) => v === null ? null : (money === "real" ? M.fromReal(v, d, ref) : M.fromNominal(v, d));
+      const first = hist.length ? hist[0][0] : s.as_of;
+      // rows: [model, h, date, p10, p50, p90, actual, naive, money]
+      const rows = ((hind && hind.rows) || []).filter((r) => r[0] === model && +r[1] === hz && r[2] >= first.slice(0, 7))
+        .map((r) => { const d = String(r[2]).slice(0, 10), c = (v) => conv(v, d, r[8]);
+          return { d, p10: c(r[3]), p50: c(r[4]), p90: c(r[5]), actual: c(r[6]), naive: c(r[7]) }; });
+      pastNote.hidden = false;
+      if (!rows.length) {
+        pastNote.append(h("strong", {}, "No past predictions yet."), " They are saved by each forecast run from now on: press Update all data, or run python -m ukpp forecast and then python -m ukpp sync.");
+        return;
+      }
+      const PC = "#a86b00";
+      const label = `Model's prediction ${short} ahead`;
+      if (model === "short") {
+        // the same daily or weekly averaging as the actual prices, so the two lines are comparable
+        const pts = agg(rows.map((r) => [r.d, r.p10 === null ? r.p50 : r.p10, r.p50, r.p90 === null ? r.p50 : r.p90]));
+        ds.push({ label: "Prediction 90%", data: pts.map((r) => ({ x: r[0], y: r[3] })), borderColor: "transparent", backgroundColor: PC + "22", fill: "+1", pointRadius: 0 },
+                { label: "Prediction 10%", data: pts.map((r) => ({ x: r[0], y: r[1] })), borderColor: "transparent", pointRadius: 0, fill: false },
+                { label: label + (long ? " (weekly average)" : ""), data: pts.map((r) => ({ x: r[0], y: r[2] })), borderColor: PC, borderWidth: 1.4, borderDash: [4, 3], pointRadius: 0 });
+      } else {
+        // monthly averages, plotted mid-month, with the actual monthly average beside each
+        const x = (r) => r.d.slice(0, 7) + "-15";
+        ds.push({ label: "Prediction 90%", data: rows.map((r) => ({ x: x(r), y: r.p90 })), borderColor: "transparent", backgroundColor: PC + "22", fill: "+1", pointRadius: 0 },
+                { label: "Prediction 10%", data: rows.map((r) => ({ x: x(r), y: r.p10 })), borderColor: "transparent", pointRadius: 0, fill: false },
+                { label: label + " (monthly average)", data: rows.map((r) => ({ x: x(r), y: r.p50 })), borderColor: PC, borderWidth: 1.6, borderDash: [4, 3], pointRadius: 3, pointBackgroundColor: PC },
+                { label: "Actual monthly average", data: rows.map((r) => ({ x: x(r), y: r.actual })), borderColor: App.cssVar("--ink") || "#333", backgroundColor: App.cssVar("--ink") || "#333", showLine: false, pointRadius: 3 });
+      }
+      const n = rows.length;
+      const miss = rows.reduce((a, r) => a + Math.abs(r.p50 - r.actual), 0) / n;
+      const naive = rows.filter((r) => r.naive !== null);
+      const missN = naive.length ? naive.reduce((a, r) => a + Math.abs(r.naive - r.actual), 0) / naive.length : null;
+      const banded = rows.filter((r) => r.p10 !== null && r.p90 !== null);
+      const inside = banded.length ? banded.filter((r) => r.actual >= r.p10 && r.actual <= r.p90).length / banded.length : null;
+      const bias = rows.reduce((a, r) => a + (r.p50 - r.actual), 0) / n;
+      const gbp = (v) => "£" + fmt.num(v, 1);
+      const when = (d) => model === "short" ? fmt.date(d)
+        : new Date(d.slice(0, 7) + "-01T00:00:00Z").toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
+      const how = model === "short"
+        ? `Each point is the price the short-term model would have forecast ${short} before that day. It was refitted every 3 months using only earlier data, so it never saw the prices it was predicting.`
+        : `Each point is the monthly average the long-term model would have forecast ${short} before that month, from test dates every 3 months. It was refitted each time using only earlier months, with the build-out of wind, solar and nuclear as it stood then.`;
+      pastNote.append(h("strong", {}, `Past predictions, ${PAST[st.past][2]}.`), " " + how + " ",
+        `From ${when(rows[0].d)} to ${when(rows[n - 1].d)} it was out by ${gbp(miss)}/MWh on average`
+        + (missN !== null ? `, against ${gbp(missN)} for simply assuming the price known at the time would stay the same` : "")
+        + `. On average it was ${bias >= 0 ? "too high" : "too low"} by ${gbp(Math.abs(bias))}`
+        + (inside !== null ? `, and the actual price was inside its 10–90% band ${fmt.num(100 * inside, 0)}% of the time (80% would be ideal).` : "."));
     }
 
     // writes the chart's hover details into readEl (Chart.js external tooltip); keeps the last date shown

@@ -297,7 +297,8 @@ def _sync_analysis(sink, run_dir) -> dict:
                         ("granger_result", ["run_id", "feature_series_id"]),
                         ("forecast_point", ["run_id", "scenario", "target_date"]),
                         ("forecast_skill", ["run_id", "model", "horizon_days"]),
-                        ("forecast_driver", ["run_id", "scenario", "month"])):
+                        ("forecast_driver", ["run_id", "scenario", "month"]),
+                        ("forecast_hindcast", ["run_id", "model", "h", "target_date"])):
         f = d / f"{table}.parquet"
         if f.exists():
             df = pd.read_parquet(f)

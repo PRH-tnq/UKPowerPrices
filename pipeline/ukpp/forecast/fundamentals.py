@@ -314,7 +314,8 @@ def backtest(df: pd.DataFrame, horizons=(3, 6, 12, 24), min_train: int = 36) -> 
             if tgt in d.index:
                 a = float(d.loc[tgt, "price"])
                 q50 = p50[h - 1]
-                rows.append({"origin": T, "h": h, "actual": a, "model": q50, "naive": naive,
+                rows.append({"origin": T, "h": h, "target": tgt, "actual": a, "model": q50, "naive": naive,
+                             "p10": float(p10[h - 1]), "p50": float(q50), "p90": float(p90[h - 1]),
                              "inside80": p10[h - 1] <= a <= p90[h - 1],
                              "band_ratio": (a - q50) / max(p90[h - 1] - q50, 1e-6) if a >= q50
                              else (q50 - a) / max(q50 - p10[h - 1], 1e-6)})
@@ -329,6 +330,7 @@ def backtest(df: pd.DataFrame, horizons=(3, 6, 12, 24), min_train: int = 36) -> 
     # of these outcomes; the coverage reported judges each outcome against a factor from earlier outcomes only
     out.attrs["band_scale"] = float(np.clip(np.quantile(r["band_ratio"], 0.8), 1.0, 3.0))
     r = r.sort_values("origin").reset_index(drop=True)
+    out.attrs["rows"] = r                       # per-origin predictions, for the Forecast page's past predictions
     # an origin T includes month T itself, so the outcome for horizon h is the month starting h months after T and
     # is complete only at the end of that month
     seen = r["origin"] + pd.to_timedelta((r["h"] + 1) * 30.44, unit="D")
